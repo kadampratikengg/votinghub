@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import {
   FiArrowRight,
   FiBookOpen,
@@ -13,7 +14,6 @@ import {
   FiUserCheck,
 } from 'react-icons/fi';
 import { Link } from 'react-router-dom';
-import Seo from '../../components/site/Seo';
 import PublicLayout from '../../components/site/PublicLayout';
 import {
   Callout,
@@ -23,8 +23,7 @@ import {
   StatsGrid,
 } from '../../components/site/ContentBlocks';
 
-const heroImage =
-  'https://res.cloudinary.com/dcmtnkas/image/upload/f_auto,q_auto:good,w_600/v1787200598/hero.png';
+const heroImage = '/images/hero-600.webp';
 
 const featureItems = [
   {
@@ -151,71 +150,13 @@ const controlStats = [
 ];
 
 const HomePage = () => {
-  const schema = [
-    {
-      '@context': 'https://schema.org',
-      '@type': 'Organization',
-      name: 'PrivateVoting',
-      url: 'https://www.privatevoting.in/',
-      logo: 'https://www.privatevoting.in/logo192.png',
-      sameAs: [
-        'https://www.instagram.com/privatevoting?igsh=MWliNmdpajhqZmhndg%3D%3D&igsi=MWliNmdpajhqZmhndg%3D%3D&utm_source=qr',
-        'https://www.facebook.com/share/1LThatW4Gk/?mibextid=wwXIfr',
-        'https://x.com/PrivateVoting?s=20',
-        'https://www.youtube.com/@PrivateVoting',
-      ],
-    },
-    {
-      '@context': 'https://schema.org',
-      '@type': 'WebSite',
-      name: 'PrivateVoting',
-      url: 'https://www.privatevoting.in/',
-    },
-    {
-      '@context': 'https://schema.org',
-      '@type': 'WebPage',
-      name: 'PrivateVoting | Secure Online Voting Platform',
-      url: 'https://www.privatevoting.in/',
-    },
-    {
-      '@context': 'https://schema.org',
-      '@type': 'SoftwareApplication',
-      name: 'PrivateVoting',
-      applicationCategory: 'BusinessApplication',
-      operatingSystem: 'Web',
-      description:
-        'Secure online voting platform for school organizations, principals, coordinators, teachers, housing society chairmen, and organization admins.',
-      offers: {
-        '@type': 'Offer',
-        price: '0',
-        priceCurrency: 'INR',
-      },
-      audience: [
-        {
-          '@type': 'Audience',
-          audienceType: 'School Principals, Coordinators, Teachers & Educational Institutions',
-        },
-        {
-          '@type': 'Audience',
-          audienceType: 'Housing Society Chairmen, Secretaries & Resident Welfare Associations (RWA)',
-        },
-        {
-          '@type': 'Audience',
-          audienceType: 'Organization Administrators, Board Members & Higher Authorities',
-        },
-      ],
-    },
-  ];
+  useEffect(() => {
+    document.title =
+      'Private Voting | Online Voting, School Voting, Free Voting & Live Voting Platform';
+  }, []);
 
   return (
     <PublicLayout>
-      <Seo
-        title='Private Voting | Online Voting, School Voting, Free Voting & Live Voting Platform'
-        description='Private Voting & Online Voting platform. Free Voting, School Voting, College Voting, and Live Voting for schools, colleges, societies, and organizations with verified voters and real-time results.'
-        keywords='Private Voting, Online Voting, Voting, School Voting, Free Voting, College Voting, Collage Voting, Live Voting, Private, Free Online Voting, Live Online Voting, Digital Voting, School Online Voting, College Online Voting, Student Council Voting, Housing Society Voting, Society Chairman Voting, Organization Voting, Secure Online Voting Platform, Online Voting Software'
-        canonicalPath='/'
-        schema={schema}
-      />
 
       <section className='site-page-hero'>
         <div className='site-container site-page-hero__grid'>
@@ -245,23 +186,35 @@ const HomePage = () => {
           </div>
 
           <div className='site-page-hero__panel'>
-            <img
-              src={heroImage}
-              srcSet='
-                https://res.cloudinary.com/dcmtnkas/image/upload/f_auto,q_auto:good,w_320/v1787200598/hero.png 320w,
-                https://res.cloudinary.com/dcmtnkas/image/upload/f_auto,q_auto:good,w_480/v1787200598/hero.png 480w,
-                https://res.cloudinary.com/dcmtnkas/image/upload/f_auto,q_auto:good,w_600/v1787200598/hero.png 600w,
-                https://res.cloudinary.com/dcmtnkas/image/upload/f_auto,q_auto:good,w_900/v1787200598/hero.png 900w,
-                https://res.cloudinary.com/dcmtnkas/image/upload/f_auto,q_auto:good,w_1200/v1787200598/hero.png 1200w
-              '
-              sizes='(max-width: 640px) calc(100vw - 32px), (max-width: 920px) 45vw, 588px'
-              alt='PrivateVoting secure digital voting platform preview'
-              className='site-placeholder__image'
-              width={588}
-              height={392}
-              loading='eager'
-              decoding='async'
-            />
+            <picture>
+              <source
+                type='image/avif'
+                srcSet='
+                  /images/hero-480.avif 480w,
+                  /images/hero-600.avif 600w,
+                  /images/hero-800.avif 800w
+                '
+                sizes='(max-width: 640px) calc(100vw - 32px), (max-width: 920px) 45vw, 588px'
+              />
+              <source
+                type='image/webp'
+                srcSet='
+                  /images/hero-480.webp 480w,
+                  /images/hero-600.webp 600w,
+                  /images/hero-800.webp 800w
+                '
+                sizes='(max-width: 640px) calc(100vw - 32px), (max-width: 920px) 45vw, 588px'
+              />
+              <img
+                src={heroImage}
+                alt='PrivateVoting secure digital voting platform preview'
+                className='site-placeholder__image'
+                width={588}
+                height={392}
+                loading='eager'
+                decoding='async'
+              />
+            </picture>
           </div>
         </div>
       </section>
