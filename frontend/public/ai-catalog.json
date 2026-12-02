@@ -1,37 +1,32 @@
 {
   "specVersion": "1.0",
   "host": {
-    "name": "PrivateVoting",
-    "url": "https://www.privatevoting.in",
-    "description": "PrivateVoting is a secure, auditable online voting platform for schools, colleges, housing societies, NGOs, and organizations across India. It provides end-to-end digital election management with anonymous ballots, role-based access, real-time results, and certified PDF reports.",
-    "contact": "support@privatevoting.in"
+    "displayName": "PrivateVoting",
+    "identifier": "did:web:www.privatevoting.in",
+    "documentationUrl": "https://www.privatevoting.in/llms.txt",
+    "logoUrl": "https://www.privatevoting.in/logo-sm.png"
   },
   "entries": [
     {
-      "identifier": "urn:privatevoting:webapp:platform",
+      "identifier": "urn:air:privatevoting.in:webapp:platform",
       "displayName": "PrivateVoting — Secure Online Voting Platform",
       "type": "text/html",
       "url": "https://www.privatevoting.in/",
-      "description": "Full-featured digital election platform supporting school elections, college student council voting, housing society AGMs, board of directors voting, and organizational ballots. Includes voter verification, role-based admin controls, live monitoring, and certified results.",
+      "description": "Full-featured digital election platform supporting school elections, college student council voting, housing society AGMs, board of directors voting, and organizational ballots with voter verification, role-based access control, and real-time results.",
       "representativeQueries": [
         "secure online voting platform for schools",
         "digital election software for housing societies",
-        "private voting system for organizations",
         "student council election platform India",
-        "AGM voting for residential societies",
-        "free online voting tool for colleges",
         "live voting with real-time results",
-        "anonymous ballot election software",
-        "school principal voting system",
-        "organization board election software"
+        "anonymous ballot election software"
       ]
     },
     {
-      "identifier": "urn:privatevoting:webapp:features",
+      "identifier": "urn:air:privatevoting.in:webapp:features",
       "displayName": "PrivateVoting Features",
       "type": "text/html",
       "url": "https://www.privatevoting.in/features",
-      "description": "Detailed platform capabilities: multi-ballot event setup, candidate management with photo uploads, voter verification via email or unique token, polling officer delegation, IP restrictions, live turnout monitoring, automated result publication, and downloadable audit logs.",
+      "description": "Detailed platform capabilities: multi-ballot event setup, candidate management with photo uploads, voter verification, polling officer delegation, IP restrictions, live turnout monitoring, automated result publication, and downloadable audit logs.",
       "representativeQueries": [
         "what features does an online voting platform offer",
         "how to manage election candidates digitally",
@@ -41,7 +36,7 @@
       ]
     },
     {
-      "identifier": "urn:privatevoting:webapp:security",
+      "identifier": "urn:air:privatevoting.in:webapp:security",
       "displayName": "PrivateVoting Security",
       "type": "text/html",
       "url": "https://www.privatevoting.in/security",
@@ -55,11 +50,11 @@
       ]
     },
     {
-      "identifier": "urn:privatevoting:webapp:pricing",
+      "identifier": "urn:air:privatevoting.in:webapp:pricing",
       "displayName": "PrivateVoting Pricing & Plans",
       "type": "text/html",
       "url": "https://www.privatevoting.in/pricing",
-      "description": "Pay-per-event credit-based pricing model. Buy voting credits as needed — one credit equals one voting post. Available packs: Starter (5 credits), Standard (15 credits), Governance (40 credits). All prices inclusive of GST. No monthly subscription required.",
+      "description": "Pay-per-event credit-based pricing model. Buy voting credits as needed — one credit equals one voting post. Available packs: Starter (5 credits), Standard (15 credits), Governance (40 credits). All prices inclusive of GST.",
       "representativeQueries": [
         "online voting platform pricing India",
         "cost of school election software",
@@ -69,7 +64,7 @@
       ]
     },
     {
-      "identifier": "urn:privatevoting:webapp:faq",
+      "identifier": "urn:air:privatevoting.in:webapp:faq",
       "displayName": "PrivateVoting FAQ",
       "type": "text/html",
       "url": "https://www.privatevoting.in/faq",
@@ -83,7 +78,7 @@
       ]
     },
     {
-      "identifier": "urn:privatevoting:webapp:contact",
+      "identifier": "urn:air:privatevoting.in:webapp:contact",
       "displayName": "PrivateVoting Contact & Demo",
       "type": "text/html",
       "url": "https://www.privatevoting.in/contact",
@@ -96,7 +91,7 @@
       ]
     },
     {
-      "identifier": "urn:privatevoting:webapp:about",
+      "identifier": "urn:air:privatevoting.in:webapp:about",
       "displayName": "About PrivateVoting",
       "type": "text/html",
       "url": "https://www.privatevoting.in/about-us",
@@ -105,6 +100,18 @@
         "who built PrivateVoting",
         "about online voting platform company India",
         "digital election governance startup"
+      ]
+    },
+    {
+      "identifier": "urn:air:privatevoting.in:docs:llms",
+      "displayName": "PrivateVoting LLM Documentation Index",
+      "type": "text/markdown",
+      "url": "https://www.privatevoting.in/llms.txt",
+      "description": "Concise markdown index of PrivateVoting documentation, core pages, institutional use cases, and legal compliance resources formatted for language models and AI agents.",
+      "representativeQueries": [
+        "PrivateVoting documentation summary for AI",
+        "overview of PrivateVoting pages and policies",
+        "machine-readable guide to PrivateVoting"
       ]
     }
   ]
