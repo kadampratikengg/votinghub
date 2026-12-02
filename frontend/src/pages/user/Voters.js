@@ -2,9 +2,11 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import Popup from '../../components/Popup';
+import ActionMenu from '../../components/ActionMenu';
 import Footer from '../../components/Footer';
 import { FaUsers } from 'react-icons/fa';
 import {
+  FiAlertTriangle,
   FiCalendar,
   FiCheck,
   FiClock,
@@ -14,6 +16,7 @@ import {
   FiRefreshCw,
   FiTrash2,
   FiTrendingUp,
+  FiUserCheck,
 } from 'react-icons/fi';
 import './Workspace.css';
 import './Dashboard.css';
@@ -21,8 +24,11 @@ import {
   EVENT_STATUS_META,
   buildVotesByEventMap,
   formatEventDate,
+  get24HourNominationWarning,
+  getCandidateApplyLink,
   getEventCounts,
   getNormalizedPhase,
+  handleUnauthorizedResponse,
 } from '../../utils/eventSummary';
 
 const Voters = ({ setIsAuthenticated }) => {
@@ -33,6 +39,7 @@ const Voters = ({ setIsAuthenticated }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [copiedEventId, setCopiedEventId] = useState(null);
+  const [copiedApplyEventId, setCopiedApplyEventId] = useState(null);
   const [popup, setPopup] = useState({
     visible: false,
     title: '',
@@ -69,6 +76,12 @@ const Voters = ({ setIsAuthenticated }) => {
         ]);
 
         if (eventsRes.status !== 'fulfilled' || !eventsRes.value.ok) {
+          if (
+            eventsRes.status === 'fulfilled' &&
+            handleUnauthorizedResponse(eventsRes.value, navigate, setIsAuthenticated)
+          ) {
+            return;
+          }
           throw new Error('Failed to fetch events');
         }
         const events = await eventsRes.value.json();
@@ -98,7 +111,7 @@ const Voters = ({ setIsAuthenticated }) => {
       fetchActiveEvents();
     }, 60000);
     return () => clearInterval(interval);
-  }, [apiUrl]);
+  }, [apiUrl, navigate, setIsAuthenticated]);
 
   const handleDeleteEvent = (eventId) => {
     setDeleteTargetId(eventId);
@@ -284,6 +297,26 @@ const Voters = ({ setIsAuthenticated }) => {
     }
   };
 
+  const handleCopyApplyLink = async (eventId) => {
+    try {
+      await navigator.clipboard.writeText(getCandidateApplyLink(eventId));
+      setCopiedApplyEventId(eventId);
+      setTimeout(() => {
+        setCopiedApplyEventId((prev) => (prev === eventId ? null : prev));
+      }, 2000);
+    } catch (err) {
+      console.error('Failed to copy application link:', err);
+    }
+  };
+
+  const warning24hEvents = useMemo(
+    () =>
+      activeEvents
+        .map((event) => ({ event, ...get24HourNominationWarning(event) }))
+        .filter((item) => item.hasWarning),
+    [activeEvents],
+  );
+
   const votesByEventId = useMemo(
     () => buildVotesByEventMap(eventHistory),
     [eventHistory],
@@ -318,6 +351,42 @@ const Voters = ({ setIsAuthenticated }) => {
     <div className='work-shell'>
       <Sidebar setIsAuthenticated={setIsAuthenticated} />
       <main className='work-page'>
+        <header className='dash-topbar'>
+          <div className='dash-topbar__left'>
+            <span className='dash-chip'>
+              <FaUsers /> {activeEvents.length} Voting Events
+            </span>
+            {warning24hEvents.length > 0 && (
+              <span className='dash-chip dash-chip--amber'>
+                <FiAlertTriangle /> {warning24hEvents.length} Need Review
+              </span>
+            )}
+          </div>
+          <div className='dash-topbar__right'>
+            <button
+              type='button'
+              className='dash-chip dash-chip--button'
+              onClick={() => navigate('/dashboard')}
+            >
+              Dashboard
+            </button>
+            <button
+              type='button'
+              className='dash-chip dash-chip--button'
+              onClick={() => navigate('/results')}
+            >
+              <FiTrendingUp /> Results
+            </button>
+            <button
+              type='button'
+              className='work-button work-button--primary work-button--small'
+              onClick={() => navigate('/create-event')}
+            >
+              + Create Voting
+            </button>
+          </div>
+        </header>
+
         <section className='work-hero work-hero--manage'>
           <div>
             <span className='work-kicker'>
@@ -330,6 +399,46 @@ const Voters = ({ setIsAuthenticated }) => {
             </p>
           </div>
         </section>
+
+        {warning24hEvents.length > 0 && (
+          <section className='dash-warning-banner' role='alert'>
+            <div className='dash-warning-banner__content'>
+              <span className='dash-warning-banner__icon'>
+                <FiAlertTriangle />
+              </span>
+              <div>
+                <strong>
+                  24-Hour Warning: Pending Candidate Applications Require Review
+                </strong>
+                <p>
+                  {warning24hEvents.map((item, idx) => (
+                    <span key={item.event.id}>
+                      {idx > 0 ? ' • ' : ''}
+                      <strong>{item.event.name}</strong> starts in{' '}
+                      <strong>{item.hoursLeftLabel}</strong> (
+                      {item.pendingCount} pending)
+                    </span>
+                  ))}
+                  . Please accept or reject before voting starts &mdash; any
+                  unreviewed applications will be auto-accepted when voting
+                  begins.
+                </p>
+              </div>
+            </div>
+            <div className='dash-table-actions'>
+              {warning24hEvents.map((item) => (
+                <button
+                  key={item.event.id}
+                  type='button'
+                  className='dash-action-btn dash-action-btn--primary'
+                  onClick={() => navigate(`/voting/${item.event.id}`)}
+                >
+                  <FiUserCheck /> Review {item.event.name}
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
 
         <section className='work-panel'>
           <div className='work-panel__header work-panel__header--row'>
@@ -506,67 +615,93 @@ const Voters = ({ setIsAuthenticated }) => {
                           </div>
                         </td>
                         <td>
-                          <div className='dash-table-actions'>
-                            {event.link && (
-                              <>
-                                <a
-                                  className='dash-action-btn dash-action-btn--green'
-                                  href={event.link}
-                                  target='_blank'
-                                  rel='noopener noreferrer'
-                                >
-                                  <FiExternalLink /> Vote Link
-                                </a>
-                                <button
-                                  type='button'
-                                  className={`dash-action-btn ${
-                                    isCopied
-                                      ? 'dash-action-btn--copied'
-                                      : 'dash-action-btn--neutral'
-                                  }`}
-                                  onClick={() => handleCopyVotingLink(event)}
-                                >
-                                  {isCopied ? <FiCheck /> : <FiCopy />}
-                                  {isCopied ? 'Copied' : 'Copy'}
-                                </button>
-                              </>
-                            )}
-                            {isSuperAdmin && shouldShowAddBufferButton(event) && (
-                              <button
-                                type='button'
-                                className='dash-action-btn dash-action-btn--amber'
-                                onClick={() => handleConfirmAddBuffer(event.id)}
-                                disabled={bufferLoadingId === event.id}
-                                title='Add 15 minutes buffer time'
-                              >
-                                <FiClock />
-                                {bufferLoadingId === event.id
-                                  ? 'Adding...'
-                                  : `+15m (${getTimeRemaining(event)})`}
-                              </button>
-                            )}
-                            <button
-                              type='button'
-                              className='dash-action-btn dash-action-btn--amber'
-                              onClick={() => handleEditEvent(event)}
-                            >
-                              <FiEdit3 /> Edit
-                            </button>
-                            <button
-                              type='button'
-                              className='dash-action-btn dash-action-btn--primary'
-                              onClick={() => handleViewResults(event.id)}
-                            >
-                              <FiTrendingUp /> Results
-                            </button>
-                            <button
-                              type='button'
-                              className='dash-action-btn dash-action-btn--danger'
-                              onClick={() => handleDeleteEvent(event.id)}
-                            >
-                              <FiTrash2 /> Delete
-                            </button>
-                          </div>
+                          <ActionMenu
+                            label={`Actions for ${event.name}`}
+                            badgeCount={
+                              phase === 'before-start'
+                                ? Number(event.nominationCounts?.pending || 0)
+                                : 0
+                            }
+                            items={[
+                              event.link && {
+                                id: 'vote-link',
+                                label: 'Open Vote Link',
+                                icon: <FiExternalLink />,
+                                href: event.link,
+                                tone: 'green',
+                              },
+                              event.link && {
+                                id: 'copy-vote',
+                                label: isCopied
+                                  ? 'Vote Link Copied'
+                                  : 'Copy Vote Link',
+                                icon: isCopied ? <FiCheck /> : <FiCopy />,
+                                onClick: () => handleCopyVotingLink(event),
+                              },
+                              phase === 'before-start' && {
+                                id: 'copy-apply',
+                                label:
+                                  copiedApplyEventId === event.id
+                                    ? 'Apply Link Copied'
+                                    : 'Copy Apply Link',
+                                icon:
+                                  copiedApplyEventId === event.id ? (
+                                    <FiCheck />
+                                  ) : (
+                                    <FiCopy />
+                                  ),
+                                onClick: () => handleCopyApplyLink(event.id),
+                              },
+                              phase === 'before-start' && {
+                                id: 'review',
+                                label: 'Review Applications',
+                                icon: <FiUserCheck />,
+                                badge:
+                                  (event.nominationCounts?.pending || 0) > 0
+                                    ? event.nominationCounts.pending
+                                    : undefined,
+                                tone:
+                                  (event.nominationCounts?.pending || 0) > 0
+                                    ? 'amber'
+                                    : 'default',
+                                onClick: () => navigate(`/voting/${event.id}`),
+                              },
+                              isSuperAdmin &&
+                                shouldShowAddBufferButton(event) && {
+                                  id: 'buffer',
+                                  label:
+                                    bufferLoadingId === event.id
+                                      ? 'Adding Buffer...'
+                                      : `Add +15m (${getTimeRemaining(event)})`,
+                                  icon: <FiClock />,
+                                  tone: 'amber',
+                                  disabled: bufferLoadingId === event.id,
+                                  onClick: () =>
+                                    handleConfirmAddBuffer(event.id),
+                                },
+                              {
+                                id: 'edit',
+                                label: 'Edit Event',
+                                icon: <FiEdit3 />,
+                                tone: 'amber',
+                                onClick: () => handleEditEvent(event),
+                              },
+                              {
+                                id: 'results',
+                                label: 'View Results',
+                                icon: <FiTrendingUp />,
+                                tone: 'green',
+                                onClick: () => handleViewResults(event.id),
+                              },
+                              {
+                                id: 'delete',
+                                label: 'Delete Event',
+                                icon: <FiTrash2 />,
+                                tone: 'danger',
+                                onClick: () => handleDeleteEvent(event.id),
+                              },
+                            ]}
+                          />
                         </td>
                       </tr>
                     );

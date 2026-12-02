@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import './start.css';
+import PageTitle from '../../components/site/PageTitle';
 import { resolveStoredImageUrl } from '../../utils/imageUrl';
 import { buildClientIpHeaders } from '../../utils/clientIp';
 
@@ -352,6 +353,13 @@ const Start = () => {
 
   return (
     <div className='voting-start-container'>
+      <PageTitle
+        title={
+          eventData?.name
+            ? `${eventData.name} - Live Voting | PrivateVoting`
+            : 'Live Voting | PrivateVoting'
+        }
+      />
       {/* <section className='vote-state-card'>
         <h1>{eventData.name}</h1>
         <p>{eventData.description}</p>

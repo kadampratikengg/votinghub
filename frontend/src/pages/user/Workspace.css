@@ -669,8 +669,8 @@
 
 .work-table-wrap--builder {
   margin-top: 4px;
-  padding: 14px;
-  max-height: 48vh;
+  padding: 16px;
+  max-height: 780px;
   overflow: auto;
 }
 
@@ -901,9 +901,34 @@
   border-radius: 16px;
 }
 
-/* Builder table: compress Sr.No, Select and Image columns and make table fit better */
+/* Builder table: compress Sr.No, Select and Image columns and fit 10-15 rows cleanly */
 .work-table-wrap--builder .work-table {
   min-width: 520px;
+}
+
+.work-table-wrap--builder .work-table thead th {
+  position: sticky;
+  top: -16px;
+  z-index: 2;
+  background: #f5efe2;
+}
+
+.work-table-wrap--builder .work-table th,
+.work-table-wrap--builder .work-table td {
+  padding: 8px 12px;
+}
+
+.work-table-wrap--builder .work-image-upload-cell {
+  min-height: 32px;
+}
+
+.work-table-wrap--builder .work-image-upload-placeholder {
+  min-height: 32px;
+  padding: 5px 10px;
+}
+
+.work-table-wrap--builder .work-table tbody tr.is-selected {
+  background: rgba(31, 122, 77, 0.08);
 }
 
 .work-table-wrap--builder .work-table th:nth-child(1),
@@ -925,9 +950,88 @@
 }
 
 .work-table-wrap--builder .work-image-preview img {
-  width: 72px;
-  height: 72px;
-  border-radius: 16px;
+  width: 56px;
+  height: 56px;
+  border-radius: 12px;
+}
+
+/* Builder Post Editor & Voting Posts Table */
+.work-post-composer {
+  display: grid;
+  gap: 14px;
+  padding: 18px;
+  border: 1px solid rgba(31, 122, 77, 0.22);
+  border-radius: 24px;
+  background: rgba(255, 255, 255, 0.62);
+}
+
+.work-post-composer__bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.work-post-composer__bar h3 {
+  margin: 4px 0 0;
+  font-size: 18px;
+  letter-spacing: -0.02em;
+}
+
+.work-post-composer__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.work-posts-section {
+  display: grid;
+  gap: 12px;
+  padding: 18px;
+  border: 1px solid var(--work-line);
+  border-radius: 24px;
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.work-posts-section__header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.work-posts-section__header h3 {
+  margin: 4px 0 0;
+  font-size: 18px;
+  letter-spacing: -0.02em;
+}
+
+.work-posts-table {
+  min-width: 760px;
+}
+
+.work-posts-table tbody tr.is-editing {
+  background: rgba(215, 240, 110, 0.22);
+}
+
+.work-candidate-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.work-candidate-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(31, 122, 77, 0.11);
+  color: var(--work-green);
+  font-size: 11.5px;
+  font-weight: 800;
 }
 
 .work-success-box {

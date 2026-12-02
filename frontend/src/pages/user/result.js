@@ -16,6 +16,7 @@ import {
   FiUsers,
 } from 'react-icons/fi';
 import './result.css';
+import PageTitle from '../../components/site/PageTitle';
 import {
   resolveStoredImageUrl,
   resolveStoredAssetUrl,
@@ -508,6 +509,13 @@ const Result = () => {
 
   return (
     <main className='result-shell' ref={resultRef}>
+      <PageTitle
+        title={
+          event?.name
+            ? `${event.name} - Results | PrivateVoting`
+            : 'Event Results | PrivateVoting'
+        }
+      />
       <section className='result-hero' data-result-export-section='overview'>
         <div>
           <div className='result-hero-identity'>

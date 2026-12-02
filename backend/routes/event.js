@@ -1,12 +1,21 @@
 const express = require('express');
 const axios = require('axios');
-const { deleteFile, deleteMultipleFiles } = require('../utils/storage');
+const { deleteFile, deleteMultipleFiles, uploadFile } = require('../utils/storage');
 const multer = require('multer');
 const Event = require('../models/Event');
 const EventHistory = require('../models/EventHistory');
 const Vote = require('../models/Vote');
 const User = require('../models/User');
 const SubUser = require('../models/SubUser');
+const CandidateNomination = require('../models/CandidateNomination');
+const {
+  autoAcceptPendingNominationsForEvent,
+  extractVoterIdentity,
+  findVoterRowInEvent,
+  getNominationCountsByEventIds,
+  mergeNominationIntoEvent,
+  removeNominationFromEvent,
+} = require('../utils/nominations');
 const { authenticateToken } = require('../middleware/auth');
 const {
   activatePendingFreeCredits,
@@ -25,6 +34,9 @@ const {
 } = require('../utils/votingWindow');
 const router = express.Router();
 const upload = multer();
+const publicImageUpload = multer({
+  limits: { fileSize: 5 * 1024 * 1024 },
+});
 
 router.use(express.json());
 
@@ -641,9 +653,33 @@ router.get('/events', authenticateToken, async (req, res) => {
   console.log('📥 Fetching all events for user:', req.user.userId);
   try {
     const events = await Event.find({ userId: req.user.userId });
-    res
-      .status(200)
-      .json(events.map((event) => serializeEventForResponse(event)));
+    const now = new Date();
+    for (const eventDoc of events) {
+      try {
+        await autoAcceptPendingNominationsForEvent(eventDoc, now);
+      } catch (sweepErr) {
+        console.warn('Auto-accept sweep warning for event:', eventDoc?.id, sweepErr?.message);
+      }
+    }
+    let countsByEventId = {};
+    try {
+      countsByEventId = await getNominationCountsByEventIds(
+        events.map((e) => e.id),
+      );
+    } catch (countsErr) {
+      console.warn('Nomination counts warning:', countsErr?.message);
+    }
+    res.status(200).json(
+      events.map((event) => ({
+        ...serializeEventForResponse(event),
+        nominationCounts: countsByEventId[event.id] || {
+          pending: 0,
+          accepted: 0,
+          rejected: 0,
+          total: 0,
+        },
+      })),
+    );
   } catch (error) {
     console.error('❌ Error fetching all events:', error);
     res
@@ -839,6 +875,8 @@ router.post('/verify-id/:eventId', upload.none(), async (req, res) => {
       return res.status(404).json({ message: 'Voting event not found' });
     }
 
+    await autoAcceptPendingNominationsForEvent(event);
+
     const access = await getVotingAccess(event, req);
     if (!access.isOpen || !access.allowed) {
       return res.status(403).json({
@@ -918,6 +956,8 @@ router.post('/vote/:eventId', upload.none(), async (req, res) => {
     if (!event) {
       return res.status(404).json({ message: 'Voting event not found' });
     }
+
+    await autoAcceptPendingNominationsForEvent(event);
 
     const access = await getVotingAccess(event, req);
     if (!access.isOpen || !access.allowed) {
@@ -1004,8 +1044,16 @@ router.get('/events/:id', authenticateToken, async (req, res) => {
     if (!event) {
       return res.status(404).json({ message: 'Event not found' });
     }
+    await autoAcceptPendingNominationsForEvent(event);
+    const countsMap = await getNominationCountsByEventIds([event.id]);
     res.status(200).json({
       ...serializeEventForResponse(event),
+      nominationCounts: countsMap[event.id] || {
+        pending: 0,
+        accepted: 0,
+        rejected: 0,
+        total: 0,
+      },
       votingAccess: await getVotingAccess(event, req),
     });
   } catch (error) {
@@ -1024,6 +1072,8 @@ router.get('/public/events/:id', async (req, res) => {
     if (!event) {
       return res.status(404).json({ message: 'Event not found' });
     }
+
+    await autoAcceptPendingNominationsForEvent(event);
 
     const access = await getVotingAccess(event, req);
     if (access.phase === 'closed') {
@@ -1236,14 +1286,18 @@ router.post(
           .json({ message: 'Voting name and description are required' });
       }
 
-      if (
-        !Array.isArray(primaryBallot.selectedData) ||
-        primaryBallot.selectedData.length === 0
-      ) {
-        console.error('❌ Invalid selectedData:', primaryBallot.selectedData);
-        return res
-          .status(400)
-          .json({ message: 'selectedData must be a non-empty array' });
+      const hasSelectedCandidates =
+        Array.isArray(primaryBallot.selectedData) &&
+        primaryBallot.selectedData.length > 0;
+      const hasVoterList =
+        Array.isArray(parsedFileData) && parsedFileData.length > 0;
+
+      if (!hasSelectedCandidates && !hasVoterList) {
+        console.error('❌ Neither voter list nor candidates provided');
+        return res.status(400).json({
+          message:
+            'Please upload a voters Excel file or select at least one candidate',
+        });
       }
 
       const startDateTime = getStartDateTime({ date, startTime });
@@ -1451,14 +1505,17 @@ router.put(
         updateDescription = primaryBallot.description || description;
       }
 
-      if (
-        !Array.isArray(parsedSelectedData) ||
-        parsedSelectedData.length === 0
-      ) {
-        console.error('❌ Invalid selectedData:', parsedSelectedData);
-        return res
-          .status(400)
-          .json({ message: 'selectedData must be a non-empty array' });
+      const hasSelectedCandidates =
+        Array.isArray(parsedSelectedData) && parsedSelectedData.length > 0;
+      const hasVoterList =
+        Array.isArray(parsedFileData) && parsedFileData.length > 0;
+
+      if (!hasSelectedCandidates && !hasVoterList) {
+        console.error('❌ Neither voter list nor candidates provided');
+        return res.status(400).json({
+          message:
+            'Please upload a voters Excel file or select at least one candidate',
+        });
       }
 
       const existingEvent = await Event.findOne({
@@ -1551,14 +1608,12 @@ router.put(
 
       // Identify images to delete (supports Cloudinary, S3, and legacy UUID fields)
       const existingImageKeys = new Set(collectEventCandidateImages(existingEvent));
-      const nextCandidateImages = [
-        ...parsedCandidateImages,
-        ...(ballotPayloads || []).flatMap((b) => b.candidateImages || []),
-      ];
       const newImageKeys = new Set(
-        nextCandidateImages
-          .map((img) => img.key || img.public_id || img.s3Key || img.url || img.uuid)
-          .filter(Boolean),
+        collectEventCandidateImages({
+          candidateImages: parsedCandidateImages,
+          selectedData: parsedSelectedData,
+          ballots: Array.isArray(parsedBallots) ? parsedBallots : [],
+        }),
       );
       const imagesToDelete = [...existingImageKeys].filter(
         (k) => !newImageKeys.has(k),
@@ -1856,7 +1911,8 @@ router.delete(
         { upsert: true, new: true },
       );
       await Vote.deleteMany({ eventId: req.params.id });
-      console.log(`🗑️ Deleted votes for event: ${req.params.id}`);
+      await CandidateNomination.deleteMany({ eventId: req.params.id });
+      console.log(`🗑️ Deleted votes and nominations for event: ${req.params.id}`);
 
       if (shouldRestoreCredit) {
         const user = await User.findById(req.user.userId);
@@ -1892,6 +1948,517 @@ router.delete(
       res
         .status(500)
         .json({ message: 'Failed to delete event', error: error.message });
+    }
+  },
+);
+
+// Public: Get event info and posts for candidate self-nomination form
+router.get('/public/events/:id/apply-info', async (req, res) => {
+  try {
+    const event = await Event.findOne({ id: req.params.id });
+    if (!event) {
+      return res.status(404).json({ message: 'Voting event not found' });
+    }
+
+    await autoAcceptPendingNominationsForEvent(event);
+    const votingWindow = getVotingWindow(event);
+    const ballots = normalizeEventBallots(event).map((ballot) => ({
+      ballotId: ballot.ballotId,
+      name: ballot.name,
+      description: ballot.description,
+      candidateCount: Array.isArray(ballot.selectedData)
+        ? ballot.selectedData.length
+        : 0,
+    }));
+
+    const fileData =
+      Array.isArray(event.fileData) && event.fileData.length > 0
+        ? event.fileData
+        : Array.isArray(event.ballots?.[0]?.fileData)
+          ? event.ballots[0].fileData
+          : [];
+
+    let ownerInfo = null;
+    if (isMongoObjectId(event.userId)) {
+      const owner = await User.findById(event.userId)
+        .select('organization name logo')
+        .lean();
+      if (owner) {
+        ownerInfo = {
+          organization: owner.organization || '',
+          name: owner.name || '',
+          logo: owner.logo || '',
+        };
+      }
+    }
+
+    return res.status(200).json({
+      id: event.id,
+      name: event.name,
+      description: event.description,
+      date: event.date,
+      startTime: event.startTime,
+      stopTime: event.stopTime,
+      votingWindow,
+      enrollmentOpen: votingWindow.phase === 'before-start',
+      votersCount: fileData.length,
+      ballots,
+      owner: ownerInfo,
+    });
+  } catch (error) {
+    console.error('❌ Error fetching apply-info:', error);
+    return res
+      .status(500)
+      .json({ message: 'Failed to load application form info', error: error.message });
+  }
+});
+
+// Public: Search registered voters in the event's Excel list by ID Number or Name
+router.get('/public/events/:id/voters/search', async (req, res) => {
+  try {
+    const query = String(req.query.q || '').trim().toLowerCase();
+    const event = await Event.findOne({ id: req.params.id }).lean();
+    if (!event) {
+      return res.status(404).json({ message: 'Voting event not found' });
+    }
+
+    const votingWindow = getVotingWindow(event);
+    if (votingWindow.phase !== 'before-start') {
+      return res.status(403).json({
+        message: 'Candidate applications are closed because voting has started or ended.',
+      });
+    }
+
+    const fileData =
+      Array.isArray(event.fileData) && event.fileData.length > 0
+        ? event.fileData
+        : Array.isArray(event.ballots?.[0]?.fileData)
+          ? event.ballots[0].fileData
+          : [];
+
+    if (!query) {
+      return res.status(200).json([]);
+    }
+
+    const matches = [];
+    for (let i = 0; i < fileData.length; i += 1) {
+      const identity = extractVoterIdentity(fileData[i], i);
+      if (
+        identity.idNumber.toLowerCase().includes(query) ||
+        identity.name.toLowerCase().includes(query)
+      ) {
+        matches.push(identity);
+        if (matches.length >= 20) break;
+      }
+    }
+
+    return res.status(200).json(matches);
+  } catch (error) {
+    console.error('❌ Error searching voter list:', error);
+    return res
+      .status(500)
+      .json({ message: 'Failed to search voter list', error: error.message });
+  }
+});
+
+// Public: Upload candidate photo for self-nomination before voting starts
+router.post(
+  '/public/events/:id/nominations/upload',
+  publicImageUpload.single('file'),
+  async (req, res) => {
+    try {
+      const event = await Event.findOne({ id: req.params.id }).lean();
+      if (!event) {
+        return res.status(404).json({ message: 'Voting event not found' });
+      }
+
+      const votingWindow = getVotingWindow(event);
+      if (votingWindow.phase !== 'before-start') {
+        return res.status(403).json({
+          message: 'Candidate photo upload is closed because voting has started.',
+        });
+      }
+
+      if (!req.file) {
+        return res.status(400).json({ message: 'Please select an image file' });
+      }
+
+      if (!String(req.file.mimetype || '').startsWith('image/')) {
+        return res.status(400).json({ message: 'Only image files are allowed' });
+      }
+
+      const result = await uploadFile({
+        buffer: req.file.buffer,
+        originalname: req.file.originalname,
+        mimetype: req.file.mimetype,
+        folder: 'voting-candidate-images',
+      });
+
+      return res.status(200).json({
+        url: result.url,
+        secure_url: result.secure_url || result.url,
+        key: result.key,
+        public_id: result.public_id || result.key,
+        proxyUrl: result.proxyUrl,
+        provider: result.provider,
+      });
+    } catch (error) {
+      console.error('❌ Public nomination image upload failed:', error);
+      return res.status(500).json({
+        message: 'Failed to upload candidate image',
+        error: error.message,
+      });
+    }
+  },
+);
+
+// Public: Submit candidate application form
+router.post('/public/events/:id/nominations', async (req, res) => {
+  try {
+    const event = await Event.findOne({ id: req.params.id });
+    if (!event) {
+      return res.status(404).json({ message: 'Voting event not found' });
+    }
+
+    await autoAcceptPendingNominationsForEvent(event);
+    const votingWindow = getVotingWindow(event);
+    if (votingWindow.phase !== 'before-start') {
+      return res.status(403).json({
+        message: 'Candidate applications are closed because voting has started or ended.',
+      });
+    }
+
+    const voterId = String(req.body?.voterId || '').trim();
+    const rawBallotIds =
+      Array.isArray(req.body?.ballotIds) && req.body.ballotIds.length > 0
+        ? req.body.ballotIds
+        : req.body?.ballotId
+          ? [req.body.ballotId]
+          : [];
+    const uniqueBallotIds = [
+      ...new Set(rawBallotIds.map((id) => String(id || '').trim()).filter(Boolean)),
+    ];
+    const phone = String(req.body?.phone || '').trim();
+    const email = String(req.body?.email || '').trim();
+    const address = String(req.body?.address || '').trim();
+    const pincode = String(req.body?.pincode || '').trim();
+    const manifesto = String(req.body?.manifesto || '').trim();
+    const candidateImage = req.body?.candidateImage || null;
+
+    if (
+      !voterId ||
+      uniqueBallotIds.length === 0 ||
+      !phone ||
+      !email ||
+      !address ||
+      !pincode
+    ) {
+      return res.status(400).json({
+        message:
+          'Voter ID, at least one Voting Post, Phone, Email, Address, and Pincode are required.',
+      });
+    }
+
+    const matchedVoter = findVoterRowInEvent(event, voterId);
+    if (!matchedVoter) {
+      return res.status(400).json({
+        message: 'Voter ID not found in the registered voter list for this event.',
+      });
+    }
+
+    const ballots = normalizeEventBallots(event);
+    const targetBallots = uniqueBallotIds
+      .map((id) => ballots.find((b) => String(b.ballotId) === id))
+      .filter(Boolean);
+
+    if (targetBallots.length !== uniqueBallotIds.length) {
+      return res.status(400).json({
+        message: 'One or more selected voting posts were not found.',
+      });
+    }
+
+    const existingActiveList = await CandidateNomination.find({
+      eventId: event.id,
+      ballotId: { $in: uniqueBallotIds },
+      voterId: matchedVoter.identity.idNumber,
+      status: { $in: ['pending', 'accepted'] },
+    }).lean();
+
+    const existingBallotIdSet = new Set(
+      existingActiveList.map((item) => String(item.ballotId)),
+    );
+    const ballotsToCreate = targetBallots.filter(
+      (b) => !existingBallotIdSet.has(String(b.ballotId)),
+    );
+    const skippedPosts = targetBallots
+      .filter((b) => existingBallotIdSet.has(String(b.ballotId)))
+      .map((b) => b.name);
+
+    if (ballotsToCreate.length === 0) {
+      return res.status(409).json({
+        message: `You have already applied or been approved for: ${skippedPosts.join(', ')}.`,
+      });
+    }
+
+    const imagePayload = candidateImage
+      ? {
+          key: candidateImage.key || candidateImage.public_id || '',
+          url: candidateImage.url || candidateImage.secure_url || '',
+          public_id: candidateImage.public_id || candidateImage.key || '',
+          provider: candidateImage.provider || '',
+        }
+      : undefined;
+
+    const createdNominations = await CandidateNomination.insertMany(
+      ballotsToCreate.map((targetBallot) => ({
+        eventId: event.id,
+        userId: event.userId,
+        ballotId: targetBallot.ballotId,
+        ballotName: targetBallot.name,
+        fileRowIndex: matchedVoter.rowIndex,
+        voterId: matchedVoter.identity.idNumber,
+        voterName:
+          matchedVoter.identity.name ||
+          String(req.body?.voterName || '').trim(),
+        phone,
+        email,
+        address,
+        pincode,
+        manifesto,
+        candidateImage: imagePayload,
+        status: 'pending',
+      })),
+    );
+
+    return res.status(201).json({
+      message:
+        createdNominations.length > 1
+          ? `Submitted ${createdNominations.length} applications successfully.`
+          : 'Application submitted successfully. It is pending administrator review.',
+      nomination: createdNominations[0],
+      nominations: createdNominations,
+      skippedPosts,
+    });
+  } catch (error) {
+    console.error('❌ Error submitting candidate nomination:', error);
+    return res.status(500).json({
+      message: 'Failed to submit candidate application',
+      error: error.message,
+    });
+  }
+});
+
+// Public: Check nomination status by Voter ID
+router.get('/public/events/:id/nominations/status', async (req, res) => {
+  try {
+    const voterId = String(req.query.voterId || '').trim();
+    if (!voterId) {
+      return res.status(400).json({ message: 'Voter ID is required' });
+    }
+    const event = await Event.findOne({ id: req.params.id });
+    if (!event) {
+      return res.status(404).json({ message: 'Voting event not found' });
+    }
+    await autoAcceptPendingNominationsForEvent(event);
+
+    const list = await CandidateNomination.find({
+      eventId: req.params.id,
+      voterId,
+    })
+      .sort({ createdAt: -1 })
+      .lean();
+
+    return res.status(200).json(list);
+  } catch (error) {
+    console.error('❌ Error fetching nomination status:', error);
+    return res.status(500).json({
+      message: 'Failed to check application status',
+      error: error.message,
+    });
+  }
+});
+
+// Admin/Manage: List candidate nominations for an event
+router.get(
+  '/events/:id/nominations',
+  authenticateToken,
+  requireManageAccess,
+  async (req, res) => {
+    try {
+      const event = await Event.findOne({
+        id: req.params.id,
+        userId: req.user.userId,
+      });
+      if (!event) {
+        return res.status(404).json({ message: 'Event not found or unauthorized' });
+      }
+
+      const now = new Date();
+      await autoAcceptPendingNominationsForEvent(event, now);
+
+      const nominations = await CandidateNomination.find({
+        eventId: event.id,
+        userId: req.user.userId,
+      })
+        .sort({ createdAt: -1 })
+        .lean();
+
+      const counts = nominations.reduce(
+        (acc, item) => {
+          acc[item.status] = (acc[item.status] || 0) + 1;
+          acc.total += 1;
+          return acc;
+        },
+        { pending: 0, accepted: 0, rejected: 0, total: 0 },
+      );
+
+      const votingWindow = getVotingWindow(event, now);
+      const startDateTime = getStartDateTime(event);
+      const hoursUntilStart =
+        startDateTime instanceof Date
+          ? (startDateTime.getTime() - now.getTime()) / (1000 * 60 * 60)
+          : null;
+
+      return res.status(200).json({
+        nominations,
+        counts,
+        votingStarted: votingWindow.phase !== 'before-start',
+        hoursUntilStart,
+        warning24h:
+          votingWindow.phase === 'before-start' &&
+          hoursUntilStart !== null &&
+          hoursUntilStart <= 24 &&
+          counts.pending > 0,
+      });
+    } catch (error) {
+      console.error('❌ Error fetching event nominations:', error);
+      return res.status(500).json({
+        message: 'Failed to fetch candidate applications',
+        error: error.message,
+      });
+    }
+  },
+);
+
+// Admin/Manage: Accept candidate nomination before voting starts
+router.patch(
+  '/events/:id/nominations/:nominationId/accept',
+  authenticateToken,
+  requireManageAccess,
+  async (req, res) => {
+    try {
+      const event = await Event.findOne({
+        id: req.params.id,
+        userId: req.user.userId,
+      });
+      if (!event) {
+        return res.status(404).json({ message: 'Event not found or unauthorized' });
+      }
+
+      const votingWindow = getVotingWindow(event);
+      if (votingWindow.phase !== 'before-start') {
+        return res.status(400).json({
+          message: 'Voting has already started; nominations can no longer be modified.',
+        });
+      }
+
+      const nomination = await CandidateNomination.findOne({
+        _id: req.params.nominationId,
+        eventId: event.id,
+        userId: req.user.userId,
+      });
+      if (!nomination) {
+        return res.status(404).json({ message: 'Candidate application not found' });
+      }
+
+      const actor = await resolveActor(req.user);
+      nomination.status = 'accepted';
+      nomination.rejectionReason = '';
+      nomination.autoAccepted = false;
+      nomination.reviewedAt = new Date();
+      nomination.reviewedBy = actor;
+      await nomination.save();
+
+      if (mergeNominationIntoEvent(event, nomination)) {
+        await event.save();
+      }
+
+      return res.status(200).json({
+        message: 'Candidate application accepted and added to the ballot.',
+        nomination,
+        event: serializeEventForResponse(event),
+      });
+    } catch (error) {
+      console.error('❌ Error accepting nomination:', error);
+      return res.status(500).json({
+        message: 'Failed to accept application',
+        error: error.message,
+      });
+    }
+  },
+);
+
+// Admin/Manage: Reject candidate nomination before voting starts with required reason
+router.patch(
+  '/events/:id/nominations/:nominationId/reject',
+  authenticateToken,
+  requireManageAccess,
+  async (req, res) => {
+    try {
+      const reason = String(req.body?.reason || '').trim();
+      if (!reason) {
+        return res.status(400).json({
+          message: 'Rejection reason is required.',
+        });
+      }
+
+      const event = await Event.findOne({
+        id: req.params.id,
+        userId: req.user.userId,
+      });
+      if (!event) {
+        return res.status(404).json({ message: 'Event not found or unauthorized' });
+      }
+
+      const votingWindow = getVotingWindow(event);
+      if (votingWindow.phase !== 'before-start') {
+        return res.status(400).json({
+          message: 'Voting has already started; nominations can no longer be modified.',
+        });
+      }
+
+      const nomination = await CandidateNomination.findOne({
+        _id: req.params.nominationId,
+        eventId: event.id,
+        userId: req.user.userId,
+      });
+      if (!nomination) {
+        return res.status(404).json({ message: 'Candidate application not found' });
+      }
+
+      const actor = await resolveActor(req.user);
+      nomination.status = 'rejected';
+      nomination.rejectionReason = reason;
+      nomination.autoAccepted = false;
+      nomination.reviewedAt = new Date();
+      nomination.reviewedBy = actor;
+      await nomination.save();
+
+      if (removeNominationFromEvent(event, nomination)) {
+        await event.save();
+      }
+
+      return res.status(200).json({
+        message: 'Candidate application rejected.',
+        nomination,
+        event: serializeEventForResponse(event),
+      });
+    } catch (error) {
+      console.error('❌ Error rejecting nomination:', error);
+      return res.status(500).json({
+        message: 'Failed to reject application',
+        error: error.message,
+      });
     }
   },
 );

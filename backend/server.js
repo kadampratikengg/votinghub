@@ -31,6 +31,7 @@ const {
   activatePendingFreeCredits,
   runPendingFreeCreditActivationSweep,
 } = require('./utils/subscription');
+const { runAutoAcceptNominationsSweep } = require('./utils/nominations');
 const User = require('./models/User');
 
 const app = express();
@@ -115,6 +116,23 @@ const startPendingFreeCreditSweep = () => {
 };
 
 mongoose.connection.once('connected', startPendingFreeCreditSweep);
+
+let autoAcceptNominationsSweepStarted = false;
+const startAutoAcceptNominationsSweep = () => {
+  if (autoAcceptNominationsSweepStarted) return;
+  autoAcceptNominationsSweepStarted = true;
+
+  const sweepNominations = () => {
+    runAutoAcceptNominationsSweep().catch((error) => {
+      console.error('Failed to auto-accept pending nominations:', error);
+    });
+  };
+
+  sweepNominations();
+  setInterval(sweepNominations, 30 * 1000);
+};
+
+mongoose.connection.once('connected', startAutoAcceptNominationsSweep);
 
 // Routes
 app.get('/', (req, res) => {

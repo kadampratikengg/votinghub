@@ -34,12 +34,8 @@ export const EVENT_STATUS_META = {
  */
 export const getNormalizedPhase = (event) => {
   const rawPhase = event?.votingWindow?.phase;
-  if (
-    rawPhase === 'open' ||
-    rawPhase === 'buffer' ||
-    rawPhase === 'before-start' ||
-    rawPhase === 'closed'
-  ) {
+  if (rawPhase === 'active' || rawPhase === 'open') return 'open';
+  if (rawPhase === 'buffer' || rawPhase === 'before-start' || rawPhase === 'closed') {
     return rawPhase;
   }
 
@@ -99,4 +95,70 @@ export const buildVotesByEventMap = (history = []) => {
     }
   });
   return map;
+};
+
+/**
+ * Build the public candidate self-application URL for an event.
+ */
+export const getCandidateApplyLink = (eventId) =>
+  `${window.location.origin}/apply/${eventId}`;
+
+/**
+ * Check if an upcoming event has pending candidate applications within 24 hours of start.
+ */
+export const get24HourNominationWarning = (event, now = new Date()) => {
+  const pendingCount = Number(event?.nominationCounts?.pending || 0);
+  if (pendingCount <= 0) {
+    return { hasWarning: false, pendingCount: 0, hoursLeftLabel: '' };
+  }
+
+  const phase = getNormalizedPhase(event);
+  if (phase !== 'before-start') {
+    return { hasWarning: false, pendingCount, hoursLeftLabel: '' };
+  }
+
+  const startRaw = event?.votingWindow?.startDateTime
+    ? new Date(event.votingWindow.startDateTime)
+    : event?.date && event?.startTime
+      ? new Date(`${event.date}T${event.startTime}`)
+      : null;
+
+  if (!startRaw || Number.isNaN(startRaw.getTime())) {
+    return { hasWarning: false, pendingCount, hoursLeftLabel: '' };
+  }
+
+  const diffMs = startRaw.getTime() - now.getTime();
+  if (diffMs <= 0 || diffMs > 24 * 60 * 60 * 1000) {
+    return { hasWarning: false, pendingCount, hoursLeftLabel: '' };
+  }
+
+  const totalMinutes = Math.max(1, Math.ceil(diffMs / (1000 * 60)));
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  const hoursLeftLabel =
+    hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
+
+  return {
+    hasWarning: true,
+    pendingCount,
+    hoursLeftLabel,
+  };
+};
+
+export const handleUnauthorizedResponse = (response, navigate, setIsAuthenticated) => {
+  if (!response || (response.status !== 401 && response.status !== 403)) {
+    return false;
+  }
+
+  ['isAuthenticated', 'token', 'userId', 'role', 'subUserRole', 'permissions'].forEach((key) => {
+    localStorage.removeItem(key);
+  });
+
+  if (typeof setIsAuthenticated === 'function') {
+    setIsAuthenticated(false);
+  }
+  if (typeof navigate === 'function') {
+    navigate('/login', { replace: true });
+  }
+  return true;
 };

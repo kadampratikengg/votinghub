@@ -1,4 +1,5 @@
 import React from 'react';
+import './Popup.css';
 
 const Popup = ({
   title,
@@ -8,26 +9,46 @@ const Popup = ({
   onConfirm,
   confirmLabel = 'OK',
   cancelLabel = 'Cancel',
+  confirmTone = 'primary',
+  confirmDisabled = false,
   children,
   hideCancel,
 }) => {
   if (!visible) return null;
 
+  const confirmBtnClass =
+    confirmTone === 'danger'
+      ? 'pv-modal-btn pv-modal-btn--danger'
+      : 'pv-modal-btn pv-modal-btn--primary';
+
   return (
-    <div className='work-modal-overlay'>
-      <div className='work-modal-card'>
-        <button className='work-modal-close' onClick={onClose}>
-          ×
-        </button>
-        <div className='work-panel__header'>{title && <h2>{title}</h2>}</div>
-        <div style={{ padding: '12px 20px' }}>
-          {message && <p style={{ marginBottom: 12 }}>{message}</p>}
+    <div
+      className='pv-modal-overlay'
+      role='dialog'
+      aria-modal='true'
+      onClick={onClose}
+    >
+      <div className='pv-modal-card' onClick={(e) => e.stopPropagation()}>
+        <div className='pv-modal-header'>
+          <h2>{title || 'Confirm'}</h2>
+          <button
+            type='button'
+            className='pv-modal-close'
+            onClick={onClose}
+            aria-label='Close modal'
+          >
+            &times;
+          </button>
+        </div>
+        <div className='pv-modal-body'>
+          {message && <p>{message}</p>}
           {children}
         </div>
-        <div style={{ display: 'flex', gap: 8, padding: '0 20px 20px' }}>
+        <div className='pv-modal-footer'>
           {!hideCancel && (
             <button
-              className='work-button work-button--light'
+              type='button'
+              className='pv-modal-btn pv-modal-btn--cancel'
               onClick={onClose}
             >
               {cancelLabel}
@@ -35,8 +56,10 @@ const Popup = ({
           )}
           {onConfirm && (
             <button
-              className='work-button work-button--primary'
+              type='button'
+              className={confirmBtnClass}
               onClick={onConfirm}
+              disabled={confirmDisabled}
             >
               {confirmLabel}
             </button>

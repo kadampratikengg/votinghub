@@ -8,6 +8,7 @@ import {
 } from 'react-router-dom';
 import { HelmetProvider } from 'react-helmet-async';
 import Footer from './components/Footer';
+import PageTitle from './components/site/PageTitle';
 
 const LoginPage = lazy(() => import('./components/LoginPage'));
 const CreateAccountPage = lazy(() => import('./components/create-account'));
@@ -25,6 +26,7 @@ const Sessions = lazy(() => import('./pages/user/Sessions'));
 const Results = lazy(() => import('./pages/user/Results'));
 
 const Voting = lazy(() => import('./pages/user/Voting'));
+const CandidateApply = lazy(() => import('./pages/user/CandidateApply'));
 const Start = lazy(() => import('./pages/user/start'));
 const Result = lazy(() => import('./pages/user/result'));
 const AdminLogin = lazy(() => import('./pages/admin/AdminLogin'));
@@ -123,10 +125,48 @@ const PublicRedirect = ({ children }) => {
   return children;
 };
 
+const STATIC_ROUTE_TITLES = {
+  '/dashboard': 'Dashboard | PrivateVoting',
+  '/voters': 'Voting Events | PrivateVoting',
+  '/sessions': 'Voting Sessions | PrivateVoting',
+  '/results': 'Results | PrivateVoting',
+  '/bids': 'Bids | PrivateVoting',
+  '/profile': 'Profile | PrivateVoting',
+  '/settings': 'Settings | PrivateVoting',
+  '/admin': 'Admin Login | PrivateVoting',
+  '/admin/dashboard': 'Admin Dashboard | PrivateVoting',
+};
+
+const getRoutePageTitle = (pathname, state) => {
+  if (!pathname) return null;
+  if (pathname === '/create-event') {
+    return state?.editEventId
+      ? 'Edit Voting Event | PrivateVoting'
+      : 'Create Event | PrivateVoting';
+  }
+  if (STATIC_ROUTE_TITLES[pathname]) {
+    return STATIC_ROUTE_TITLES[pathname];
+  }
+  if (/^\/results\/[^/]+$/.test(pathname)) {
+    return 'Event Results | PrivateVoting';
+  }
+  if (/^\/voting\/[^/]+\/start$/.test(pathname)) {
+    return 'Live Voting | PrivateVoting';
+  }
+  if (/^\/voting\/[^/]+$/.test(pathname)) {
+    return 'Voting Event | PrivateVoting';
+  }
+  if (/^\/apply\/[^/]+$/.test(pathname)) {
+    return 'Candidate Enrollment | PrivateVoting';
+  }
+  return null;
+};
+
 const AppRoutes = ({ setIsAuthenticated, handleLogin }) => {
   const role = getStoredRole();
   const defaultPrivateRoute = getDefaultPrivateRoute(role);
   const location = useLocation();
+  const routeTitle = getRoutePageTitle(location.pathname, location.state);
 
   useEffect(() => {
     // Scroll to top on route change
@@ -136,7 +176,9 @@ const AppRoutes = ({ setIsAuthenticated, handleLogin }) => {
   }, [location.pathname]);
 
   return (
-    <Suspense
+    <>
+      <PageTitle title={routeTitle} />
+      <Suspense
       fallback={
         <div
           className='site-shell'
@@ -335,6 +377,10 @@ const AppRoutes = ({ setIsAuthenticated, handleLogin }) => {
           element={<Voting setIsAuthenticated={setIsAuthenticated} />}
         />
         <Route
+          path='/apply/:eventId'
+          element={<CandidateApply />}
+        />
+        <Route
           path='/voting/:eventId/start'
           element={
             <ProtectedRoute
@@ -349,6 +395,7 @@ const AppRoutes = ({ setIsAuthenticated, handleLogin }) => {
         />
       </Routes>
     </Suspense>
+    </>
   );
 };
 

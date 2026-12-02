@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Sidebar from './Sidebar';
+import ActionMenu from '../../components/ActionMenu';
 import './Workspace.css';
 import './Dashboard.css';
 import {
@@ -18,6 +19,7 @@ import {
   formatEventDate,
   getEventCounts,
   getNormalizedPhase,
+  handleUnauthorizedResponse,
 } from '../../utils/eventSummary';
 
 const Results = ({ setIsAuthenticated }) => {
@@ -48,6 +50,12 @@ const Results = ({ setIsAuthenticated }) => {
         ]);
 
         if (eventsRes.status !== 'fulfilled' || !eventsRes.value.ok) {
+          if (
+            eventsRes.status === 'fulfilled' &&
+            handleUnauthorizedResponse(eventsRes.value, navigate, setIsAuthenticated)
+          ) {
+            return;
+          }
           throw new Error('Failed to fetch voting events');
         }
         const data = await eventsRes.value.json();
@@ -68,7 +76,7 @@ const Results = ({ setIsAuthenticated }) => {
     fetchEvents();
     const interval = setInterval(fetchEvents, 60000);
     return () => clearInterval(interval);
-  }, []);
+  }, [navigate, setIsAuthenticated]);
 
   const handleViewResults = (eventId) => {
     navigate(`/results/${eventId}`);
@@ -114,6 +122,37 @@ const Results = ({ setIsAuthenticated }) => {
     <div className='work-shell'>
       <Sidebar setIsAuthenticated={setIsAuthenticated} />
       <main className='work-page'>
+        <header className='dash-topbar'>
+          <div className='dash-topbar__left'>
+            <span className='dash-chip'>
+              <FiTrendingUp /> {events.length} Voting Events
+            </span>
+          </div>
+          <div className='dash-topbar__right'>
+            <button
+              type='button'
+              className='dash-chip dash-chip--button'
+              onClick={() => navigate('/dashboard')}
+            >
+              Dashboard
+            </button>
+            <button
+              type='button'
+              className='dash-chip dash-chip--button'
+              onClick={() => navigate('/voters')}
+            >
+              Voting Events
+            </button>
+            <button
+              type='button'
+              className='work-button work-button--primary work-button--small'
+              onClick={() => navigate('/create-event')}
+            >
+              + Create Voting
+            </button>
+          </div>
+        </header>
+
         <section className='work-hero'>
           <div>
             <span className='work-kicker'>Verified Election Results</span>
@@ -295,39 +334,32 @@ const Results = ({ setIsAuthenticated }) => {
                           </div>
                         </td>
                         <td onClick={(e) => e.stopPropagation()}>
-                          <div className='dash-table-actions'>
-                            <button
-                              type='button'
-                              className='dash-action-btn dash-action-btn--primary'
-                              onClick={() => handleViewResults(event.id)}
-                            >
-                              <FiTrendingUp /> View Results
-                            </button>
-                            {event.link && (
-                              <>
-                                <a
-                                  className='dash-action-btn dash-action-btn--green'
-                                  href={event.link}
-                                  target='_blank'
-                                  rel='noopener noreferrer'
-                                >
-                                  <FiExternalLink /> Vote Link
-                                </a>
-                                <button
-                                  type='button'
-                                  className={`dash-action-btn ${
-                                    isCopied
-                                      ? 'dash-action-btn--copied'
-                                      : 'dash-action-btn--neutral'
-                                  }`}
-                                  onClick={() => handleCopyVotingLink(event)}
-                                >
-                                  {isCopied ? <FiCheck /> : <FiCopy />}
-                                  {isCopied ? 'Copied' : 'Copy'}
-                                </button>
-                              </>
-                            )}
-                          </div>
+                          <ActionMenu
+                            label={`Actions for ${event.name}`}
+                            items={[
+                              {
+                                id: 'view-results',
+                                label: 'View Results',
+                                icon: <FiTrendingUp />,
+                                tone: 'green',
+                                onClick: () => handleViewResults(event.id),
+                              },
+                              event.link && {
+                                id: 'vote-link',
+                                label: 'Open Vote Link',
+                                icon: <FiExternalLink />,
+                                href: event.link,
+                              },
+                              event.link && {
+                                id: 'copy-link',
+                                label: isCopied
+                                  ? 'Vote Link Copied'
+                                  : 'Copy Vote Link',
+                                icon: isCopied ? <FiCheck /> : <FiCopy />,
+                                onClick: () => handleCopyVotingLink(event),
+                              },
+                            ]}
+                          />
                         </td>
                       </tr>
                     );

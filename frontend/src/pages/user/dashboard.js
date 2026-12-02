@@ -3,9 +3,11 @@ import Sidebar from './Sidebar';
 import './Workspace.css';
 import './Dashboard.css';
 import Popup from '../../components/Popup';
+import ActionMenu from '../../components/ActionMenu';
 import { useNavigate } from 'react-router-dom';
 import {
   FiActivity,
+  FiAlertTriangle,
   FiArrowUpRight,
   FiBarChart2,
   FiCalendar,
@@ -26,6 +28,7 @@ import {
   FiTrash2,
   FiTrendingUp,
   FiUser,
+  FiUserCheck,
   FiUserPlus,
   FiUsers,
 } from 'react-icons/fi';
@@ -33,8 +36,11 @@ import {
   EVENT_STATUS_META as STATUS_META,
   buildVotesByEventMap,
   formatEventDate,
+  get24HourNominationWarning,
+  getCandidateApplyLink,
   getEventCounts,
   getNormalizedPhase,
+  handleUnauthorizedResponse,
 } from '../../utils/eventSummary';
 
 const truncateLabel = (value, maxLength = 12) => {
@@ -56,6 +62,7 @@ const Dashboard = ({ setIsAuthenticated }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [hoveredBarIndex, setHoveredBarIndex] = useState(null);
   const [copiedEventId, setCopiedEventId] = useState(null);
+  const [copiedApplyEventId, setCopiedApplyEventId] = useState(null);
 
   const navigate = useNavigate();
   const role = localStorage.getItem('role') || 'admin';
@@ -95,6 +102,12 @@ const Dashboard = ({ setIsAuthenticated }) => {
       ]);
 
       if (eventsRes.status !== 'fulfilled' || !eventsRes.value.ok) {
+        if (
+          eventsRes.status === 'fulfilled' &&
+          handleUnauthorizedResponse(eventsRes.value, navigate, setIsAuthenticated)
+        ) {
+          return;
+        }
         throw new Error('Failed to fetch events');
       }
       const events = await eventsRes.value.json();
@@ -118,7 +131,7 @@ const Dashboard = ({ setIsAuthenticated }) => {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [navigate, setIsAuthenticated]);
 
   useEffect(() => {
     fetchDashboardData();
@@ -518,6 +531,26 @@ const Dashboard = ({ setIsAuthenticated }) => {
     }
   };
 
+  const handleCopyApplyLink = async (eventId) => {
+    try {
+      await navigator.clipboard.writeText(getCandidateApplyLink(eventId));
+      setCopiedApplyEventId(eventId);
+      setTimeout(() => {
+        setCopiedApplyEventId((prev) => (prev === eventId ? null : prev));
+      }, 2000);
+    } catch (err) {
+      console.error('Failed to copy application link:', err);
+    }
+  };
+
+  const warning24hEvents = useMemo(
+    () =>
+      activeEvents
+        .map((event) => ({ event, ...get24HourNominationWarning(event) }))
+        .filter((item) => item.hasWarning),
+    [activeEvents],
+  );
+
   const renderEvents = (events, sectionTitle, emptyCopy) => {
     if (loading) {
       return (
@@ -627,68 +660,84 @@ const Dashboard = ({ setIsAuthenticated }) => {
                     </div>
                   </td>
                   <td>
-                    <div className='dash-table-actions'>
-                      {event.link && (
-                        <>
-                          <a
-                            className='dash-action-btn dash-action-btn--green'
-                            href={event.link}
-                            target='_blank'
-                            rel='noopener noreferrer'
-                            title='Open voting link'
-                          >
-                            <FiExternalLink /> Vote Link
-                          </a>
-                          <button
-                            type='button'
-                            className={`dash-action-btn ${
-                              isCopied
-                                ? 'dash-action-btn--copied'
-                                : 'dash-action-btn--neutral'
-                            }`}
-                            onClick={() => handleCopyVotingLink(event)}
-                            title='Copy voting link'
-                          >
-                            {isCopied ? <FiCheck /> : <FiCopy />}
-                            {isCopied ? 'Copied' : 'Copy'}
-                          </button>
-                        </>
-                      )}
-                      {canManage && (
-                        <button
-                          type='button'
-                          className='dash-action-btn dash-action-btn--primary'
-                          onClick={() => handleViewResults(event.id)}
-                          title='View election results'
-                        >
-                          <FiTrendingUp /> Results
-                        </button>
-                      )}
-                      {canManage && phase === 'before-start' && (
-                        <button
-                          type='button'
-                          className='dash-action-btn dash-action-btn--amber'
-                          onClick={() =>
-                            navigate('/create-event', {
-                              state: { editEventId: event.id },
-                            })
-                          }
-                          title='Edit voting event'
-                        >
-                          <FiEdit3 /> Edit
-                        </button>
-                      )}
-                      {canManage && (
-                        <button
-                          type='button'
-                          className='dash-action-btn dash-action-btn--danger'
-                          onClick={() => requestDeleteEvent(event.id)}
-                          title='Delete event'
-                        >
-                          <FiTrash2 /> Delete
-                        </button>
-                      )}
-                    </div>
+                    <ActionMenu
+                      label={`Actions for ${event.name}`}
+                      badgeCount={
+                        canManage && phase === 'before-start'
+                          ? Number(event.nominationCounts?.pending || 0)
+                          : 0
+                      }
+                      items={[
+                        event.link && {
+                          id: 'vote-link',
+                          label: 'Open Vote Link',
+                          icon: <FiExternalLink />,
+                          href: event.link,
+                          tone: 'green',
+                        },
+                        event.link && {
+                          id: 'copy-vote',
+                          label: isCopied ? 'Vote Link Copied' : 'Copy Vote Link',
+                          icon: isCopied ? <FiCheck /> : <FiCopy />,
+                          onClick: () => handleCopyVotingLink(event),
+                        },
+                        canManage &&
+                          phase === 'before-start' && {
+                            id: 'copy-apply',
+                            label:
+                              copiedApplyEventId === event.id
+                                ? 'Apply Link Copied'
+                                : 'Copy Apply Link',
+                            icon:
+                              copiedApplyEventId === event.id ? (
+                                <FiCheck />
+                              ) : (
+                                <FiCopy />
+                              ),
+                            onClick: () => handleCopyApplyLink(event.id),
+                          },
+                        canManage &&
+                          phase === 'before-start' && {
+                            id: 'review',
+                            label: 'Review Applications',
+                            icon: <FiUserCheck />,
+                            badge:
+                              (event.nominationCounts?.pending || 0) > 0
+                                ? event.nominationCounts.pending
+                                : undefined,
+                            tone:
+                              (event.nominationCounts?.pending || 0) > 0
+                                ? 'amber'
+                                : 'default',
+                            onClick: () => navigate(`/voting/${event.id}`),
+                          },
+                        canManage && {
+                          id: 'results',
+                          label: 'View Results',
+                          icon: <FiTrendingUp />,
+                          tone: 'green',
+                          onClick: () => handleViewResults(event.id),
+                        },
+                        canManage &&
+                          phase === 'before-start' && {
+                            id: 'edit',
+                            label: 'Edit Event',
+                            icon: <FiEdit3 />,
+                            tone: 'amber',
+                            onClick: () =>
+                              navigate('/create-event', {
+                                state: { editEventId: event.id },
+                              }),
+                          },
+                        canManage && {
+                          id: 'delete',
+                          label: 'Delete Event',
+                          icon: <FiTrash2 />,
+                          tone: 'danger',
+                          onClick: () => requestDeleteEvent(event.id),
+                        },
+                      ]}
+                    />
                   </td>
                 </tr>
               );
@@ -1188,6 +1237,46 @@ const Dashboard = ({ setIsAuthenticated }) => {
             </div>
           </div>
         </section>
+
+        {canManage && warning24hEvents.length > 0 && (
+          <section className='dash-warning-banner' role='alert'>
+            <div className='dash-warning-banner__content'>
+              <span className='dash-warning-banner__icon'>
+                <FiAlertTriangle />
+              </span>
+              <div>
+                <strong>
+                  24-Hour Warning: Pending Candidate Applications Require Review
+                </strong>
+                <p>
+                  {warning24hEvents.map((item, idx) => (
+                    <span key={item.event.id}>
+                      {idx > 0 ? ' • ' : ''}
+                      <strong>{item.event.name}</strong> starts in{' '}
+                      <strong>{item.hoursLeftLabel}</strong> (
+                      {item.pendingCount} pending)
+                    </span>
+                  ))}
+                  . Please accept or reject before voting starts &mdash; any
+                  unreviewed applications will be auto-accepted when voting
+                  begins.
+                </p>
+              </div>
+            </div>
+            <div className='dash-table-actions'>
+              {warning24hEvents.map((item) => (
+                <button
+                  key={item.event.id}
+                  type='button'
+                  className='dash-action-btn dash-action-btn--primary'
+                  onClick={() => navigate(`/voting/${item.event.id}`)}
+                >
+                  <FiUserCheck /> Review {item.event.name}
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
 
         <section className='dash-kpi-grid'>
           <article className='dash-kpi-card'>

@@ -1,21 +1,36 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import { v4 as uuidv4 } from 'uuid';
 import Sidebar from './Sidebar';
 import Popup from '../../components/Popup';
 import Footer from '../../components/Footer';
+import PageTitle from '../../components/site/PageTitle';
 import {
+  FiCheck,
+  FiCopy,
   FiDownload,
+  FiEdit3,
   FiExternalLink,
   FiImage,
   FiPlus,
+  FiTrash2,
   FiUploadCloud,
+  FiX,
 } from 'react-icons/fi';
 import { resolveStoredImageUrl } from '../../utils/imageUrl';
+import { handleUnauthorizedResponse } from '../../utils/eventSummary';
 import './Workspace.css';
+import './Dashboard.css';
 
-const CreateEvent = ({ setIsAuthenticated, name }) => {
+const getCandidateDisplayName = (row, index) =>
+  row?.Name ||
+  row?.name ||
+  row?.Candidate ||
+  row?.candidate ||
+  `Candidate ${index + 1}`;
+
+const CreateEvent = ({ setIsAuthenticated }) => {
   const [fileData, setFileData] = useState([]);
   const [candidateSearch, setCandidateSearch] = useState('');
   const [checkedRows, setCheckedRows] = useState([]);
@@ -27,8 +42,11 @@ const CreateEvent = ({ setIsAuthenticated, name }) => {
   const [eventName, setEventName] = useState('');
   const [eventDescription, setEventDescription] = useState('');
   const [ballots, setBallots] = useState([]);
-  const [activeBallotId, setActiveBallotId] = useState('');
+  const [activeBallotId, setActiveBallotId] = useState(() => uuidv4());
+  const [editingBallotId, setEditingBallotId] = useState(null);
   const [generatedLink, setGeneratedLink] = useState('');
+  const [generatedApplyLink, setGeneratedApplyLink] = useState('');
+  const [copiedApplyLink, setCopiedApplyLink] = useState(false);
   const [eventCreated, setEventCreated] = useState(false);
   const [candidateImages, setCandidateImages] = useState({});
   const [candidateSelectionError, setCandidateSelectionError] = useState('');
@@ -38,6 +56,7 @@ const CreateEvent = ({ setIsAuthenticated, name }) => {
   const [editingEventId, setEditingEventId] = useState(null);
   const [editingOriginalBallotCount, setEditingOriginalBallotCount] =
     useState(0);
+  const composerRef = useRef(null);
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -75,16 +94,6 @@ const CreateEvent = ({ setIsAuthenticated, name }) => {
     children: null,
   });
 
-  const createBallotDraft = (overrides = {}) => ({
-    ballotId: uuidv4(),
-    name: '',
-    description: '',
-    checkedRows: [],
-    selectedData: [],
-    candidateImages: {},
-    ...overrides,
-  });
-
   const normalizeBallotForForm = (ballot = {}) => ({
     ballotId: ballot.ballotId || ballot.id || uuidv4(),
     name: ballot.name || '',
@@ -94,84 +103,13 @@ const CreateEvent = ({ setIsAuthenticated, name }) => {
     candidateImages: ballot.candidateImages || {},
   });
 
-  const buildBallotPayload = (ballot = {}) => {
-    const normalized = normalizeBallotForForm(ballot);
-    const rows = normalized.checkedRows || [];
-    const selected = rows
-      .map((rowIndex, selectedIndex) => {
-        const row = fileData[rowIndex];
-        if (!row) return null;
-        const image = normalized.candidateImages[rowIndex];
-        return {
-          ...row,
-          candidateImage: image
-            ? {
-                key: image.key || image.public_id || image.uuid || '',
-                url: image.url || image.cdnUrl || '',
-                public_id: image.public_id || image.key || '',
-                provider: image.provider || '',
-              }
-            : null,
-          candidateRowIndex: rowIndex,
-          candidateSelectionIndex: selectedIndex,
-        };
-      })
-      .filter(Boolean);
-
-    return {
-      ballotId: normalized.ballotId,
-      name: normalized.name,
-      description: normalized.description,
-      selectedData: selected,
-      candidateImages: rows
-        .map((rowIndex, selectedIndex) => {
-          const image = normalized.candidateImages[rowIndex];
-          if (
-            !image ||
-            (!image.key && !image.public_id && !image.uuid && !image.url && !image.cdnUrl)
-          )
-            return null;
-          return {
-            candidateIndex: rowIndex,
-            fileRowIndex: rowIndex,
-            selectedIndex,
-            key: image.key || image.public_id || image.uuid || null,
-            url: image.url || image.cdnUrl || null,
-            public_id: image.public_id || image.key || null,
-            provider: image.provider || null,
-          };
-        })
-        .filter(Boolean),
-    };
-  };
-
-  const loadBallotIntoForm = useCallback((ballot) => {
-    const normalized = normalizeBallotForForm(ballot);
-    setActiveBallotId(normalized.ballotId);
-    setEventName(normalized.name);
-    setEventDescription(normalized.description);
-    setCheckedRows(normalized.checkedRows);
-    setSelectedData(normalized.selectedData);
-    setCandidateImages(normalized.candidateImages);
-  }, []);
-
-  const persistBallot = (ballotId, nextState) => {
-    setBallots((prev) =>
-      prev.map((ballot) =>
-        ballot.ballotId === ballotId ? { ...ballot, ...nextState } : ballot,
-      ),
-    );
-  };
-
-  const syncActiveBallot = (patch = {}) => {
-    if (!activeBallotId) return;
-    const nextPatch = { ...patch };
-    if (Object.prototype.hasOwnProperty.call(nextPatch, 'checkedRows')) {
-      nextPatch.selectedData = (nextPatch.checkedRows || [])
+  const buildSelectedRows = useCallback(
+    (rows = [], imagesMap = {}) =>
+      rows
         .map((rowIndex, selectedIndex) => {
           const row = fileData[rowIndex];
           if (!row) return null;
-          const image = candidateImages[rowIndex];
+          const image = imagesMap[rowIndex];
           return {
             ...row,
             candidateImage: image
@@ -186,31 +124,132 @@ const CreateEvent = ({ setIsAuthenticated, name }) => {
             candidateSelectionIndex: selectedIndex,
           };
         })
-        .filter(Boolean);
-    }
-    persistBallot(activeBallotId, {
-      ballotId: activeBallotId,
-      name: nextPatch.name ?? eventName,
-      description: nextPatch.description ?? eventDescription,
-      checkedRows: nextPatch.checkedRows ?? checkedRows,
-      selectedData: nextPatch.selectedData ?? selectedData,
-      candidateImages: nextPatch.candidateImages ?? candidateImages,
-    });
-  };
+        .filter(Boolean),
+    [fileData],
+  );
+
+  const buildBallotPayload = useCallback(
+    (ballot = {}) => {
+      const normalized = normalizeBallotForForm(ballot);
+      const rows = normalized.checkedRows || [];
+      const selected =
+        rows.length > 0 && fileData.length > 0
+          ? buildSelectedRows(rows, normalized.candidateImages)
+          : normalized.selectedData;
+
+      return {
+        ballotId: normalized.ballotId,
+        name: normalized.name.trim(),
+        description: normalized.description.trim(),
+        selectedData: selected,
+        candidateImages: rows
+          .map((rowIndex, selectedIndex) => {
+            const image = normalized.candidateImages[rowIndex];
+            if (
+              !image ||
+              (!image.key &&
+                !image.public_id &&
+                !image.uuid &&
+                !image.url &&
+                !image.cdnUrl)
+            )
+              return null;
+            return {
+              candidateIndex: rowIndex,
+              fileRowIndex: rowIndex,
+              selectedIndex,
+              key: image.key || image.public_id || image.uuid || null,
+              url: image.url || image.cdnUrl || null,
+              public_id: image.public_id || image.key || null,
+              provider: image.provider || null,
+            };
+          })
+          .filter(Boolean),
+      };
+    },
+    [buildSelectedRows, fileData.length],
+  );
+
+  const loadBallotIntoForm = useCallback((ballot) => {
+    const normalized = normalizeBallotForForm(ballot);
+    setActiveBallotId(normalized.ballotId);
+    setEventName(normalized.name);
+    setEventDescription(normalized.description);
+    setCheckedRows(normalized.checkedRows);
+    setSelectedData(normalized.selectedData);
+    setCandidateImages(normalized.candidateImages);
+    setCandidateSelectionError('');
+  }, []);
+
+  const clearComposerForNextPost = useCallback(() => {
+    setActiveBallotId(uuidv4());
+    setEditingBallotId(null);
+    setEventName('');
+    setEventDescription('');
+    setCheckedRows([]);
+    setSelectedData([]);
+    setCandidateImages({});
+    setCandidateSearch('');
+    setCandidateSelectionError('');
+  }, []);
+
+  const persistBallot = useCallback((ballotId, nextState) => {
+    setBallots((prev) =>
+      prev.map((ballot) =>
+        ballot.ballotId === ballotId ? { ...ballot, ...nextState } : ballot,
+      ),
+    );
+  }, []);
+
+  const syncActiveBallot = useCallback(
+    (patch = {}) => {
+      if (!editingBallotId) return;
+      const nextRows = patch.checkedRows ?? checkedRows;
+      const nextImages = patch.candidateImages ?? candidateImages;
+      const nextSelected = Object.prototype.hasOwnProperty.call(
+        patch,
+        'checkedRows',
+      )
+        ? buildSelectedRows(nextRows, nextImages)
+        : Object.prototype.hasOwnProperty.call(patch, 'candidateImages')
+          ? buildSelectedRows(nextRows, nextImages)
+          : (patch.selectedData ?? selectedData);
+
+      persistBallot(editingBallotId, {
+        ballotId: editingBallotId,
+        name: patch.name ?? eventName,
+        description: patch.description ?? eventDescription,
+        checkedRows: nextRows,
+        selectedData: nextSelected,
+        candidateImages: nextImages,
+      });
+    },
+    [
+      buildSelectedRows,
+      candidateImages,
+      checkedRows,
+      editingBallotId,
+      eventDescription,
+      eventName,
+      persistBallot,
+      selectedData,
+    ],
+  );
 
   const filteredFileData = useMemo(() => {
     if (!candidateSearch.trim()) return fileData;
     const searchLower = candidateSearch.toLowerCase();
     return fileData.filter((row) => {
-      const idNumber = (row['Id Number'] || row.id || row.ID || '').toString().toLowerCase();
+      const idNumber = (row['Id Number'] || row.id || row.ID || '')
+        .toString()
+        .toLowerCase();
       const name = (row.Name || row.name || '').toString().toLowerCase();
       return idNumber.includes(searchLower) || name.includes(searchLower);
     });
   }, [fileData, candidateSearch]);
 
-  const findFileIndexForRow = (row) => {
-    return fileData.findIndex((r) => JSON.stringify(r) === JSON.stringify(row));
-  };
+  const findFileIndexForRow = (row) =>
+    fileData.findIndex((r) => JSON.stringify(r) === JSON.stringify(row));
 
   const fetchUserSubscription = useCallback(async () => {
     try {
@@ -221,7 +260,12 @@ const CreateEvent = ({ setIsAuthenticated, name }) => {
           Authorization: `Bearer ${localStorage.getItem('token')}`,
         },
       });
-      if (!response.ok) throw new Error('Failed to load subscription');
+      if (!response.ok) {
+        if (handleUnauthorizedResponse(response, navigate, setIsAuthenticated)) {
+          return;
+        }
+        throw new Error('Failed to load subscription');
+      }
       const data = await response.json();
       setAvailableCredits(data.subscription?.votingCredits || 0);
       setSubscriptionMessage('');
@@ -229,7 +273,7 @@ const CreateEvent = ({ setIsAuthenticated, name }) => {
       console.error('Error fetching subscription:', err);
       setSubscriptionMessage('Unable to load subscription details.');
     }
-  }, [apiUrl]);
+  }, [apiUrl, navigate, setIsAuthenticated]);
 
   useEffect(() => {
     fetchUserSubscription();
@@ -249,7 +293,12 @@ const CreateEvent = ({ setIsAuthenticated, name }) => {
             Authorization: `Bearer ${token}`,
           },
         });
-        if (!response.ok) throw new Error('Failed to load event for editing');
+        if (!response.ok) {
+          if (handleUnauthorizedResponse(response, navigate, setIsAuthenticated)) {
+            return;
+          }
+          throw new Error('Failed to load event for editing');
+        }
         const eventToEdit = await response.json();
 
         const start = new Date(`${eventToEdit.date}T${eventToEdit.startTime}`);
@@ -312,7 +361,14 @@ const CreateEvent = ({ setIsAuthenticated, name }) => {
                 }),
               ];
 
-        setBallots(loadedBallots);
+        if (loadedBallots.length > 1) {
+          setBallots(loadedBallots);
+          setEditingBallotId(loadedBallots[0].ballotId);
+        } else {
+          setBallots([]);
+          setEditingBallotId(null);
+        }
+
         loadBallotIntoForm(loadedBallots[0]);
         setFileData(eventToEdit.fileData || []);
         setFileName(
@@ -324,7 +380,7 @@ const CreateEvent = ({ setIsAuthenticated, name }) => {
         const matchedRows = eventToEdit.fileData
           ? eventToEdit.fileData
               .map((data, index) =>
-                (eventToEdit.selectedData || []).some((selected) =>
+                (loadedBallots[0]?.selectedData || []).some((selected) =>
                   Object.keys(data).every((key) => selected[key] === data[key]),
                 )
                   ? index
@@ -378,7 +434,7 @@ const CreateEvent = ({ setIsAuthenticated, name }) => {
     };
 
     loadEventForEdit();
-  }, [apiUrl, loadBallotIntoForm, location.state, navigate]);
+  }, [apiUrl, loadBallotIntoForm, location.state, navigate, setIsAuthenticated]);
 
   const handleFileUpload = (e) => {
     const file = e.target.files?.[0];
@@ -395,6 +451,8 @@ const CreateEvent = ({ setIsAuthenticated, name }) => {
         setFileData(parsedData);
         setFileName(file.name);
         setCheckedRows([]);
+        setSelectedData([]);
+        setCandidateImages({});
         setCandidateSearch('');
       } catch (error) {
         console.error('Error parsing file:', error);
@@ -405,27 +463,77 @@ const CreateEvent = ({ setIsAuthenticated, name }) => {
   };
 
   const handleCheckboxChange = (index) => {
-    setCheckedRows((prev) => {
-      if (prev.includes(index)) {
-        return prev.filter((i) => i !== index);
-      } else {
-        return [...prev, index];
-      }
+    const nextCheckedRows = checkedRows.includes(index)
+      ? checkedRows.filter((i) => i !== index)
+      : [...checkedRows, index];
+    const nextSelected = buildSelectedRows(nextCheckedRows, candidateImages);
+    setCheckedRows(nextCheckedRows);
+    setSelectedData(nextSelected);
+    setCandidateSelectionError('');
+    syncActiveBallot({
+      checkedRows: nextCheckedRows,
+      selectedData: nextSelected,
     });
-    syncActiveBallot({ checkedRows: checkedRows.includes(index) ? checkedRows.filter((i) => i !== index) : [...checkedRows, index] });
+  };
+
+  const buildCurrentComposerBallot = () => {
+    const computedSelected = buildSelectedRows(checkedRows, candidateImages);
+    return {
+      ballotId: editingBallotId || activeBallotId || uuidv4(),
+      name: eventName.trim(),
+      description: eventDescription.trim(),
+      checkedRows: [...checkedRows],
+      selectedData:
+        computedSelected.length > 0 ? computedSelected : selectedData,
+      candidateImages: { ...candidateImages },
+    };
+  };
+
+  const validateComposerDraft = () => {
+    if (!eventName.trim() || !eventDescription.trim()) {
+      setCandidateSelectionError(
+        'Enter a Voting Name and Description for this voting post.',
+      );
+      return false;
+    }
+    return true;
   };
 
   const handleAddBallot = () => {
-    const newBallot = createBallotDraft();
-    setBallots((prev) => [...prev, newBallot]);
+    if (!validateComposerDraft()) return;
+
+    const committedBallot = buildCurrentComposerBallot();
+    setBallots((prev) => {
+      const exists = prev.some((b) => b.ballotId === committedBallot.ballotId);
+      return exists
+        ? prev.map((b) =>
+            b.ballotId === committedBallot.ballotId ? committedBallot : b,
+          )
+        : [...prev, committedBallot];
+    });
+    clearComposerForNextPost();
   };
 
-  const handleSelectBallot = (ballotId) => {
-    const selected = ballots.find((b) => b.ballotId === ballotId);
-    if (selected) {
-      loadBallotIntoForm(selected);
-    } else {
-      setActiveBallotId(ballotId);
+  const handleSaveEditedBallot = () => {
+    if (!validateComposerDraft() || !editingBallotId) return;
+
+    const updatedBallot = buildCurrentComposerBallot();
+    setBallots((prev) =>
+      prev.map((b) => (b.ballotId === editingBallotId ? updatedBallot : b)),
+    );
+    clearComposerForNextPost();
+  };
+
+  const handleEditBallotRow = (ballot) => {
+    setEditingBallotId(ballot.ballotId);
+    loadBallotIntoForm(ballot);
+    composerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const handleRemoveBallotRow = (ballotId) => {
+    setBallots((prev) => prev.filter((b) => b.ballotId !== ballotId));
+    if (editingBallotId === ballotId) {
+      clearComposerForNextPost();
     }
   };
 
@@ -452,7 +560,10 @@ const CreateEvent = ({ setIsAuthenticated, name }) => {
           [index]: {
             key: result.key || result.public_id,
             public_id: result.public_id || result.key,
-            url: result.url || result.secure_url || (result.proxyUrl ? `${apiUrl}${result.proxyUrl}` : ''),
+            url:
+              result.url ||
+              result.secure_url ||
+              (result.proxyUrl ? `${apiUrl}${result.proxyUrl}` : ''),
             provider: result.provider,
           },
         };
@@ -470,7 +581,8 @@ const CreateEvent = ({ setIsAuthenticated, name }) => {
     if (image && (image.key || image.public_id || image.url || image.uuid)) {
       try {
         const token = localStorage.getItem('token');
-        const keyOrUrl = image.key || image.public_id || image.url || image.uuid;
+        const keyOrUrl =
+          image.key || image.public_id || image.url || image.uuid;
         const response = await fetch(
           `${apiUrl}/api/uploadcare/delete/${encodeURIComponent(keyOrUrl)}`,
           {
@@ -494,59 +606,74 @@ const CreateEvent = ({ setIsAuthenticated, name }) => {
     });
   };
 
+  const getBallotCandidateNames = (ballot) => {
+    if (
+      Array.isArray(ballot?.checkedRows) &&
+      ballot.checkedRows.length > 0 &&
+      fileData.length > 0
+    ) {
+      return ballot.checkedRows
+        .map((rowIndex) =>
+          fileData[rowIndex]
+            ? getCandidateDisplayName(fileData[rowIndex], rowIndex)
+            : null,
+        )
+        .filter(Boolean);
+    }
+    return (Array.isArray(ballot?.selectedData) ? ballot.selectedData : []).map(
+      (candidate, index) => getCandidateDisplayName(candidate, index),
+    );
+  };
+
   const handleEventFormSubmit = async (e) => {
     e.preventDefault();
-    const activeSnapshot = {
-      ballotId: activeBallotId || uuidv4(),
-      name: eventName,
-      description: eventDescription,
-      checkedRows,
-      selectedData,
-      candidateImages,
-    };
-    const ballotMap = new Map(
-      ballots.map((ballot) => [
-        ballot.ballotId,
-        ballot.ballotId === activeSnapshot.ballotId
-          ? { ...ballot, ...activeSnapshot }
-          : ballot,
-      ]),
+    setCandidateSelectionError('');
+
+    const hasEditorContent = Boolean(
+      eventName.trim() || eventDescription.trim() || checkedRows.length > 0,
     );
-    if (!ballotMap.has(activeSnapshot.ballotId)) {
-      ballotMap.set(activeSnapshot.ballotId, {
-        ...createBallotDraft(activeSnapshot),
-      });
+
+    let ballotList = [...ballots];
+    if (editingBallotId) {
+      if (!validateComposerDraft()) return;
+      const updated = buildCurrentComposerBallot();
+      ballotList = ballotList.map((b) =>
+        b.ballotId === editingBallotId ? updated : b,
+      );
+    } else if (hasEditorContent || ballotList.length === 0) {
+      if (!validateComposerDraft()) return;
+      ballotList = [...ballotList, buildCurrentComposerBallot()];
     }
 
-    const ballotPayloads = Array.from(ballotMap.values()).map((ballot) =>
+    const ballotPayloads = ballotList.map((ballot) =>
       buildBallotPayload(ballot),
     );
     const primaryBallot = ballotPayloads[0];
 
     if (!primaryBallot?.name || !primaryBallot?.description) {
       setCandidateSelectionError(
-        'Add at least one voting post with a name and description.',
-      );
-      return;
-    }
-
-    if (!primaryBallot.selectedData || primaryBallot.selectedData.length === 0) {
-      setCandidateSelectionError(
-        'Please select at least one candidate before submitting the event.',
+        'Add at least one voting post with a Voting Name and Description.',
       );
       return;
     }
 
     const incompleteBallot = ballotPayloads.find(
-      (ballot) =>
-        !ballot.name ||
-        !ballot.description ||
-        !Array.isArray(ballot.selectedData) ||
-        ballot.selectedData.length === 0,
+      (ballot) => !ballot.name || !ballot.description,
     );
     if (incompleteBallot) {
       setCandidateSelectionError(
-        'Every voting post must have a name, description, and at least one candidate.',
+        'Every voting post must have a Voting Name and Description.',
+      );
+      return;
+    }
+
+    const hasAnyCandidate = ballotPayloads.some(
+      (ballot) =>
+        Array.isArray(ballot.selectedData) && ballot.selectedData.length > 0,
+    );
+    if ((!Array.isArray(fileData) || fileData.length === 0) && !hasAnyCandidate) {
+      setCandidateSelectionError(
+        'Please upload a Voters Excel File so voters can apply or be selected as candidates.',
       );
       return;
     }
@@ -581,11 +708,15 @@ const CreateEvent = ({ setIsAuthenticated, name }) => {
     const now = new Date();
 
     if (selectedStart < now) {
-      alert('Start time must be in the future. Please choose a valid date and time.');
+      alert(
+        'Start time must be in the future. Please choose a valid date and time.',
+      );
       return;
     }
     if (selectedStop < now) {
-      alert('Stop time must be in the future. Please choose a valid date and time.');
+      alert(
+        'Stop time must be in the future. Please choose a valid date and time.',
+      );
       return;
     }
     if (selectedStop <= selectedStart) {
@@ -610,7 +741,10 @@ const CreateEvent = ({ setIsAuthenticated, name }) => {
     formData.append('fileData', JSON.stringify(fileData));
     formData.append('expiry', expiryTime.toString());
     formData.append('link', `${window.location.origin}/voting/${eventId}`);
-    formData.append('candidateImages', JSON.stringify(serializedCandidateImages));
+    formData.append(
+      'candidateImages',
+      JSON.stringify(serializedCandidateImages),
+    );
     formData.append('ballots', JSON.stringify(ballotPayloads));
 
     try {
@@ -627,6 +761,9 @@ const CreateEvent = ({ setIsAuthenticated, name }) => {
       });
 
       if (!response.ok) {
+        if (handleUnauthorizedResponse(response, navigate, setIsAuthenticated)) {
+          return;
+        }
         const errorData = await response.json().catch(() => ({}));
         throw new Error(
           errorData.message ||
@@ -638,6 +775,8 @@ const CreateEvent = ({ setIsAuthenticated, name }) => {
       setGeneratedLink(
         result?.link || `${window.location.origin}/voting/${eventId}`,
       );
+      setGeneratedApplyLink(`${window.location.origin}/apply/${eventId}`);
+      setCopiedApplyLink(false);
       setEventCreated(true);
       setShowEventForm(false);
       fetchUserSubscription();
@@ -649,23 +788,16 @@ const CreateEvent = ({ setIsAuthenticated, name }) => {
         setEditingOriginalBallotCount(0);
         setFileName('');
         setFileData([]);
-        setCheckedRows([]);
-        setSelectedData([]);
         setBallots([]);
-        setActiveBallotId('');
+        clearComposerForNextPost();
         setEventDate(getTodayDate());
         setStartTime('');
         setStopTime('');
-        setEventName('');
-        setEventDescription('');
-        setCandidateImages({});
-        setCandidateSearch('');
-        setCandidateSelectionError('');
         setShowEventForm(true);
         if (isEditing) {
           navigate('/voters', { replace: true });
         }
-      }, 2500);
+      }, isEditing ? 2500 : 8000);
     } catch (err) {
       console.error(
         `Failed to ${isEditing ? 'update' : 'create'} event:`,
@@ -683,253 +815,361 @@ const CreateEvent = ({ setIsAuthenticated, name }) => {
     }
   };
 
+  const canSubmitEvent =
+    fileData.length > 0 ||
+    checkedRows.length > 0 ||
+    ballots.some(
+      (b) =>
+        (Array.isArray(b.checkedRows) && b.checkedRows.length > 0) ||
+        (Array.isArray(b.selectedData) && b.selectedData.length > 0),
+    );
+
+  const editingPostIndex = editingBallotId
+    ? ballots.findIndex((b) => b.ballotId === editingBallotId)
+    : -1;
+
   return (
     <div className='work-shell'>
+      <PageTitle
+        title={
+          editingEventId
+            ? 'Edit Voting Event | PrivateVoting'
+            : 'Create Event | PrivateVoting'
+        }
+      />
       <Sidebar setIsAuthenticated={setIsAuthenticated} />
       <main className='work-page'>
-        
-<div className='work-panel work-create-panel'>
-            <div className='work-panel__header work-panel__header--row'>
-              <div>
-                <span className='work-kicker'>Builder</span>
-                <h2>{editingEventId ? 'Edit Voting' : 'Create Voting'}</h2>
-                <p>
-                  {editingEventId
-                    ? 'Update schedule, voting posts, or candidate selections before voting starts.'
-                    : 'Start a new voting configuration, then upload Excel data and select candidates.'}
-                </p>
-              </div>
-              {editingEventId && (
-                <button
-                  type='button'
-                  className='work-button work-button--light'
-                  onClick={() => navigate('/voters')}
-                >
-                  Cancel Edit
-                </button>
-              )}
-              {subscriptionMessage && (
-                <div className='work-empty work-empty--info' style={{ marginTop: 8 }}>
-                  {subscriptionMessage}
-                </div>
-              )}
+        <div className='work-panel work-create-panel'>
+          <div className='work-panel__header work-panel__header--row'>
+            <div>
+              <span className='work-kicker'>Builder</span>
+              <h2>{editingEventId ? 'Edit Voting' : 'Create Voting'}</h2>
+              <p>
+                {editingEventId
+                  ? 'Update schedule, voting posts, or candidate selections before voting starts.'
+                  : 'Upload your voters Excel sheet, configure schedule, and select candidates for one or more voting posts.'}
+              </p>
             </div>
-
-            {!showEventForm ? (
-              <div className='work-empty work-empty--action'>
-                <FiPlus />
-                <strong>No builder open</strong>
-                <span>Create a new voting event or edit an existing one.</span>
-                <button
-                  className='work-button work-button--primary'
-                  onClick={() => setShowEventForm(true)}
-                >
-                  Create Voting
-                </button>
+            {editingEventId && (
+              <button
+                type='button'
+                className='work-button work-button--light'
+                onClick={() => navigate('/voters')}
+              >
+                Cancel Edit
+              </button>
+            )}
+            {subscriptionMessage && (
+              <div
+                className='work-empty work-empty--info'
+                style={{ marginTop: 8 }}
+              >
+                {subscriptionMessage}
               </div>
-            ) : (
-              <form onSubmit={handleEventFormSubmit} className='work-form'>
-                <div className='work-upload-box'>
-                  <div>
-                    <span>
-                      <FiUploadCloud /> Upload Voters Excel File
-                    </span>
-                    <p>File uploaded: {fileName || 'No file selected'}</p>
-                  </div>
-                  <input
-                    type='file'
-                    accept='.xlsx'
-                    onChange={handleFileUpload}
-                  />
-                  <a
-                    className='work-link'
-                    href='https://ucarecdn.com/fc73b582-f0fa-4069-aec3-d262bcae3236/'
-                    target='_blank'
-                    rel='noopener noreferrer'
-                    download='AllDetailsFile.xlsm'
-                  >
-                    <FiDownload /> Download sample file
-                  </a>
+            )}
+          </div>
+
+          {!showEventForm ? (
+            <div className='work-empty work-empty--action'>
+              <FiPlus />
+              <strong>No builder open</strong>
+              <span>Create a new voting event or edit an existing one.</span>
+              <button
+                className='work-button work-button--primary'
+                onClick={() => setShowEventForm(true)}
+              >
+                Create Voting
+              </button>
+            </div>
+          ) : (
+            <form onSubmit={handleEventFormSubmit} className='work-form'>
+              <div className='work-upload-box'>
+                <div>
+                  <span>
+                    <FiUploadCloud /> Upload Voters Excel File
+                  </span>
+                  <p>File uploaded: {fileName || 'No file selected'}</p>
                 </div>
+                <input
+                  type='file'
+                  accept='.xlsx'
+                  onChange={handleFileUpload}
+                />
+                <a
+                  className='work-link'
+                  href='https://ucarecdn.com/fc73b582-f0fa-4069-aec3-d262bcae3236/'
+                  target='_blank'
+                  rel='noopener noreferrer'
+                  download='AllDetailsFile.xlsm'
+                >
+                  <FiDownload /> Download sample file
+                </a>
+              </div>
+
+              <div className='work-form-grid'>
+                <label className='work-field'>
+                  <span>Voting Date</span>
+                  <input
+                    type='date'
+                    value={eventDate}
+                    onChange={(e) => setEventDate(e.target.value)}
+                    min={getTodayDate()}
+                    required
+                  />
+                </label>
+                <label className='work-field'>
+                  <span>Start Time</span>
+                  <input
+                    type='time'
+                    value={startTime}
+                    onChange={(e) => setStartTime(e.target.value)}
+                    min={minStartTime}
+                    required
+                  />
+                </label>
+                <label className='work-field'>
+                  <span>Stop Time</span>
+                  <input
+                    type='time'
+                    value={stopTime}
+                    onChange={(e) => setStopTime(e.target.value)}
+                    min={minStopTime}
+                    required
+                  />
+                </label>
+              </div>
+
+              {ballots.length > 0 && (
+                <section className='work-posts-section'>
+                  <div className='work-posts-section__header'>
+                    <div>
+                      <span className='work-kicker'>Added Voting Posts</span>
+                      <h3>
+                        Voting Posts ({ballots.length}{' '}
+                        {ballots.length === 1 ? 'post' : 'posts'})
+                      </h3>
+                    </div>
+                    <span className='work-status-pill'>
+                      Each post uses 1 credit &bull; First post is default
+                    </span>
+                  </div>
+
+                  <div className='work-table-wrap'>
+                    <table className='work-table work-posts-table'>
+                      <thead>
+                        <tr>
+                          <th>Voting Post</th>
+                          <th>Voting Name</th>
+                          <th>Description</th>
+                          <th>Selected Candidates</th>
+                          <th>Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {ballots.map((ballot, index) => {
+                          const candidateNames =
+                            getBallotCandidateNames(ballot);
+                          const isEditingThisPost =
+                            editingBallotId === ballot.ballotId;
+
+                          return (
+                            <tr
+                              key={ballot.ballotId}
+                              className={isEditingThisPost ? 'is-editing' : ''}
+                            >
+                              <td>
+                                <div className='dash-table-ballots'>
+                                  <strong>Post #{index + 1}</strong>
+                                  <span>
+                                    {index === 0 ? 'Default ballot' : '1 credit'}
+                                  </span>
+                                </div>
+                              </td>
+                              <td>
+                                <div className='dash-table-event-name'>
+                                  <strong>
+                                    {ballot.name || 'Untitled voting'}
+                                  </strong>
+                                  {isEditingThisPost && (
+                                    <span className='dash-phase-badge dash-phase-badge--upcoming'>
+                                      Currently Editing
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                              <td>
+                                <div className='dash-table-event-name'>
+                                  <p>{ballot.description || 'No description'}</p>
+                                </div>
+                              </td>
+                              <td>
+                                <div className='work-candidate-chips'>
+                                  {candidateNames.length > 0 ? (
+                                    <>
+                                      {candidateNames.slice(0, 4).map((cname, cIdx) => (
+                                        <span
+                                          key={`${ballot.ballotId}-${cIdx}`}
+                                          className='work-candidate-chip'
+                                        >
+                                          {cname}
+                                        </span>
+                                      ))}
+                                      {candidateNames.length > 4 && (
+                                        <span className='work-candidate-chip'>
+                                          +{candidateNames.length - 4} more (
+                                          {candidateNames.length} total)
+                                        </span>
+                                      )}
+                                    </>
+                                  ) : (
+                                    <span className='dash-phase-badge dash-phase-badge--closed'>
+                                      0 selected
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                              <td>
+                                <div className='dash-table-actions'>
+                                  <button
+                                    type='button'
+                                    className='dash-action-btn dash-action-btn--amber'
+                                    onClick={() => handleEditBallotRow(ballot)}
+                                  >
+                                    <FiEdit3 /> Edit
+                                  </button>
+                                  <button
+                                    type='button'
+                                    className='dash-action-btn dash-action-btn--danger'
+                                    onClick={() =>
+                                      handleRemoveBallotRow(ballot.ballotId)
+                                    }
+                                  >
+                                    <FiTrash2 /> Remove
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              )}
+
+              <div className='work-post-composer' ref={composerRef} id='post-composer'>
+                <div className='work-post-composer__bar'>
+                  <div>
+                    <span className='work-kicker'>
+                      {editingBallotId
+                        ? `Editing Voting Post #${editingPostIndex + 1}`
+                        : ballots.length === 0
+                          ? 'Voting Post Details'
+                          : `New Voting Post #${ballots.length + 1}`}
+                    </span>
+                    <h3>
+                      {editingBallotId
+                        ? `Modify "${eventName || 'Untitled Post'}"`
+                        : ballots.length === 0
+                          ? 'Voting Name, Description & Candidates'
+                          : 'Add Another Voting Post'}
+                    </h3>
+                  </div>
+
+                  <div className='work-post-composer__actions'>
+                    {editingBallotId ? (
+                      <>
+                        <button
+                          type='button'
+                          className='work-button work-button--primary work-button--small'
+                          onClick={handleSaveEditedBallot}
+                        >
+                          <FiCheck /> Save Post Changes
+                        </button>
+                        <button
+                          type='button'
+                          className='work-button work-button--light work-button--small'
+                          onClick={clearComposerForNextPost}
+                        >
+                          <FiX /> Done / New Post
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type='button'
+                        className='work-button work-button--accent'
+                        onClick={handleAddBallot}
+                        title='Save current post to table and add another voting post'
+                      >
+                        <FiPlus /> Add Voting
+                      </button>
+                    )}
+                  </div>
+                </div>
+
                 <div className='work-form-grid'>
-                  <label className='work-field'>
-                    <span>Voting Date</span>
-                    <input
-                      type='date'
-                      value={eventDate}
-                      onChange={(e) => setEventDate(e.target.value)}
-                      min={getTodayDate()}
-                      required
-                    />
-                  </label>
-                  <label className='work-field'>
-                    <span>Start Time</span>
-                    <input
-                      type='time'
-                      value={startTime}
-                      onChange={(e) => setStartTime(e.target.value)}
-                      min={minStartTime}
-                      required
-                    />
-                  </label>
-                  <label className='work-field'>
-                    <span>Stop Time</span>
-                    <input
-                      type='time'
-                      value={stopTime}
-                      onChange={(e) => setStopTime(e.target.value)}
-                      min={minStopTime}
-                      required
-                    />
-                  </label>
-                  <label className='work-field'>
-                    <span>Voting Name</span>
+                  <label className='work-field work-field--full'>
+                    <span>
+                      Voting Name{' '}
+                      {ballots.length > 0 && !editingBallotId
+                        ? `(Post #${ballots.length + 1})`
+                        : ''}
+                    </span>
                     <input
                       type='text'
+                      placeholder='e.g. President, Secretary, Class Representative...'
                       value={eventName}
                       onChange={(e) => {
                         setEventName(e.target.value);
                         syncActiveBallot({ name: e.target.value });
                       }}
-                      required
+                      required={ballots.length === 0}
                     />
                   </label>
                   <label className='work-field work-field--full'>
                     <span>Description</span>
                     <textarea
+                      placeholder='Describe this voting post or election instructions...'
                       value={eventDescription}
                       onChange={(e) => {
                         setEventDescription(e.target.value);
                         syncActiveBallot({ description: e.target.value });
                       }}
-                      required
+                      required={ballots.length === 0}
                     />
                   </label>
                 </div>
 
-                {/* <div className='work-upload-box'>
-                  <div>
-                    <span>
-                      <FiUploadCloud /> Upload Voters Excel File
-                    </span>
-                    <p>File uploaded: {fileName || 'No file selected'}</p>
-                  </div>
-                  <input
-                    type='file'
-                    accept='.xlsx'
-                    onChange={handleFileUpload}
-                  />
-                  <a
-                    className='work-link'
-                    href='https://ucarecdn.com/fc73b582-f0fa-4069-aec3-d262bcae3236/'
-                    target='_blank'
-                    rel='noopener noreferrer'
-                    download='AllDetailsFile.xlsm'
-                  >
-                    <FiDownload /> Download sample file
-                  </a>
-                </div> */}
-
-                <div className='work-ballot-controls'>
-                  <label className='work-field work-ballot-controls__field'>
-                    <span>Voting Post</span>
-                    <select
-                      value={activeBallotId}
-                      onChange={(e) => handleSelectBallot(e.target.value)}
-                      disabled={ballots.length === 0}
-                    >
-                      {ballots.map((ballot, index) => (
-                        <option key={ballot.ballotId} value={ballot.ballotId}>
-                          {index + 1}. {ballot.name || 'Untitled voting'}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <button
-                    type='button'
-                    className='work-button work-button--accent'
-                    onClick={handleAddBallot}
-                  >
-                    <FiPlus /> Add Voting
-                  </button>
-                </div>
-
-                {ballots.length > 0 && (
-                  <div className='work-empty work-ballot-list'>
-                    <strong>Voting Posts</strong>
-                    <div style={{ marginTop: 8, display: 'grid', gap: 8 }}>
-                      {ballots.map((ballot, index) => (
-                        <button
-                          key={ballot.ballotId}
-                          type='button'
-                          className='work-link'
-                          style={{
-                            justifyContent: 'space-between',
-                            textAlign: 'left',
-                            padding: '8px 12px',
-                            border:
-                              ballot.ballotId === activeBallotId
-                                ? '1px solid #1a7f5a'
-                                : '1px solid rgba(0,0,0,0.08)',
-                          }}
-                          onClick={() => handleSelectBallot(ballot.ballotId)}
-                        >
-                          <span>
-                            {index + 1}. {ballot.name || 'Untitled voting'}
-                          </span>
-                          <span>
-                            {ballot.selectedData?.length || 0} candidates
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                    <p style={{ marginTop: 8 }}>
-                      Each voting post uses 1 credit. The first post is the
-                      default ballot shown to voters.
-                    </p>
-                  </div>
-                )}
-
-                {/* <div className='work-upload-box'>
-                  <div>
-                    <span>
-                      <FiUploadCloud /> Upload Voters Excel File
-                    </span>
-                    <p>File uploaded: {fileName || 'No file selected'}</p>
-                  </div>
-                  <input
-                    type='file'
-                    accept='.xlsx'
-                    onChange={handleFileUpload}
-                  />
-                  <a
-                    className='work-link'
-                    href='https://ucarecdn.com/fc73b582-f0fa-4069-aec3-d262bcae3236/'
-                    target='_blank'
-                    rel='noopener noreferrer'
-                    download='AllDetailsFile.xlsm'
-                  >
-                    <FiDownload /> Download sample file
-                  </a>
-                </div> */}
-
                 {fileData.length > 0 && (
                   <div className='work-table-wrap work-table-wrap--builder'>
-                    <div className='work-panel__header'>
-                      <span className='work-kicker'>Candidates</span>
-                      <h3>
-                        Selected Candidates
-                        {eventName ? ` for ${eventName}` : ''}
-                      </h3>
+                    <div
+                      className='work-panel__header work-panel__header--row'
+                      style={{ marginBottom: 10 }}
+                    >
+                      <div>
+                        <span className='work-kicker'>Candidates (Optional)</span>
+                        <h3>
+                          Selected Candidates
+                          {eventName ? ` for ${eventName}` : ''}
+                        </h3>
+                        <p style={{ margin: '4px 0 0', fontSize: 12.5, color: '#667066' }}>
+                          Optional during event setup &mdash; you can pre-select
+                          candidates below, or share the public Candidate
+                          Application Link so voters can apply directly.
+                        </p>
+                      </div>
+                      <span className='work-status-pill'>
+                        {checkedRows.length} selected / {fileData.length} voters
+                      </span>
                     </div>
                     <div style={{ margin: '8px 0 12px' }}>
                       <input
                         type='text'
+                        className='work-search-input'
                         placeholder='Search by Id Number, Name, etc...'
                         value={candidateSearch}
                         onChange={(e) => setCandidateSearch(e.target.value)}
                         style={{
-                          padding: '6px 8px',
                           width: '100%',
                           maxWidth: 420,
                         }}
@@ -952,10 +1192,13 @@ const CreateEvent = ({ setIsAuthenticated, name }) => {
                             fileIndex >= 0 && checkedRows.includes(fileIndex);
                           const idNumber =
                             data['Id Number'] || data.id || data.ID || '';
-                          const name = data.Name || data.name || '';
+                          const candidateName = data.Name || data.name || '';
 
                           return (
-                            <tr key={idx}>
+                            <tr
+                              key={fileIndex >= 0 ? fileIndex : idx}
+                              className={checked ? 'is-selected' : ''}
+                            >
                               <td>{idx + 1}</td>
                               <td>
                                 <input
@@ -967,7 +1210,7 @@ const CreateEvent = ({ setIsAuthenticated, name }) => {
                                 />
                               </td>
                               <td>{idNumber}</td>
-                              <td>{name}</td>
+                              <td>{candidateName}</td>
                               <td>
                                 <div className='work-image-upload-cell'>
                                   {checked ? (
@@ -1026,34 +1269,41 @@ const CreateEvent = ({ setIsAuthenticated, name }) => {
                     </table>
                   </div>
                 )}
+              </div>
 
-                <div>
-                  {candidateSelectionError && (
-                    <div
-                      className='work-empty work-empty--error'
-                      style={{ marginBottom: 8 }}
-                    >
-                      {candidateSelectionError}
-                    </div>
-                  )}
-                  <button
-                    type='submit'
-                    className='work-button work-button--primary work-button--full'
-                    disabled={!checkedRows || checkedRows.length === 0}
+              <div>
+                {candidateSelectionError && (
+                  <div
+                    className='work-empty work-empty--error'
+                    style={{ marginBottom: 8 }}
                   >
-                    {editingEventId ? 'Update Voting Event' : 'Create Voting Event'}
-                  </button>
-                </div>
-              </form>
-            )}
-
-            {eventCreated && (
-              <div className='work-success-box'>
-                <h3>
+                    {candidateSelectionError}
+                  </div>
+                )}
+                <button
+                  type='submit'
+                  className='work-button work-button--primary work-button--full'
+                  disabled={!canSubmitEvent}
+                >
                   {editingEventId
-                    ? 'Voting Updated Successfully'
-                    : 'Voting Created Successfully'}
-                </h3>
+                    ? 'Update Voting Event'
+                    : 'Create Voting Event'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {eventCreated && (
+            <div className='work-success-box' style={{ display: 'grid', gap: 10 }}>
+              <h3>
+                {editingEventId
+                  ? 'Voting Updated Successfully'
+                  : 'Voting Created Successfully'}
+              </h3>
+              <div>
+                <strong style={{ display: 'block', fontSize: 12.5, marginBottom: 4 }}>
+                  Public Voting &amp; Review Link:
+                </strong>
                 <a
                   className='work-link'
                   href={generatedLink}
@@ -1063,8 +1313,37 @@ const CreateEvent = ({ setIsAuthenticated, name }) => {
                   <FiExternalLink /> {generatedLink}
                 </a>
               </div>
-            )}
-          </div>
+              {generatedApplyLink && (
+                <div>
+                  <strong style={{ display: 'block', fontSize: 12.5, marginBottom: 4 }}>
+                    Public Candidate Enrollment Link (share with voters to apply):
+                  </strong>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                    <a
+                      className='work-link'
+                      href={generatedApplyLink}
+                      target='_blank'
+                      rel='noopener noreferrer'
+                    >
+                      <FiExternalLink /> {generatedApplyLink}
+                    </a>
+                    <button
+                      type='button'
+                      className='dash-action-btn dash-action-btn--neutral'
+                      onClick={() => {
+                        navigator.clipboard?.writeText(generatedApplyLink);
+                        setCopiedApplyLink(true);
+                      }}
+                    >
+                      {copiedApplyLink ? <FiCheck /> : <FiCopy />}
+                      {copiedApplyLink ? 'Copied' : 'Copy Apply Link'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
 
         <Popup {...popup} setPopup={setPopup} />
         <Footer />

@@ -1,0 +1,154 @@
+.pv-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(23, 33, 26, 0.56);
+  backdrop-filter: blur(8px);
+}
+
+.pv-modal-card {
+  position: relative;
+  width: min(580px, 100%);
+  max-height: calc(100vh - 40px);
+  overflow: auto;
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  border-radius: 28px;
+  background: linear-gradient(155deg, #fffdf7 0%, #f5f2e6 55%, #eef4e9 100%);
+  color: #17211a;
+  box-shadow: 0 26px 70px rgba(23, 33, 26, 0.28);
+}
+
+.pv-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 20px 24px 16px;
+  background: linear-gradient(
+    135deg,
+    rgba(23, 33, 26, 0.96),
+    rgba(31, 122, 77, 0.92)
+  );
+  color: #fffaf0;
+  border-bottom: 1px solid rgba(215, 240, 110, 0.28);
+}
+
+.pv-modal-header h2 {
+  margin: 0;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: clamp(20px, 2.5vw, 24px);
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+  color: #fffaf0;
+}
+
+.pv-modal-close {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fffaf0;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color 0.16s ease,
+    transform 0.16s ease;
+}
+
+.pv-modal-close:hover {
+  background: rgba(215, 240, 110, 0.25);
+  transform: scale(1.05);
+}
+
+.pv-modal-body {
+  padding: 20px 24px;
+  color: #17211a;
+  font-size: 14.5px;
+  line-height: 1.6;
+}
+
+.pv-modal-body p {
+  margin: 0 0 12px;
+  color: #2f3b32;
+}
+
+.pv-modal-body textarea,
+.pv-modal-body input {
+  width: 100%;
+  padding: 11px 14px;
+  border: 1px solid rgba(23, 33, 26, 0.16);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.92);
+  color: #17211a;
+  font: inherit;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.pv-modal-body textarea:focus,
+.pv-modal-body input:focus {
+  border-color: #1f7a4d;
+  box-shadow: 0 0 0 4px rgba(31, 122, 77, 0.14);
+}
+
+.pv-modal-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 0 24px 22px;
+}
+
+.pv-modal-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 9px 18px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 800;
+  cursor: pointer;
+  transition:
+    transform 0.16s ease,
+    box-shadow 0.16s ease,
+    opacity 0.16s ease;
+}
+
+.pv-modal-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.pv-modal-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.pv-modal-btn--cancel {
+  border-color: rgba(23, 33, 26, 0.14);
+  background: rgba(255, 255, 255, 0.85);
+  color: #17211a;
+}
+
+.pv-modal-btn--primary {
+  background: #d7f06e;
+  color: #17211a;
+  box-shadow: 0 10px 22px rgba(112, 142, 32, 0.22);
+}
+
+.pv-modal-btn--danger {
+  background: #c44536;
+  color: #fffaf0;
+  box-shadow: 0 10px 22px rgba(196, 69, 54, 0.22);
+}
