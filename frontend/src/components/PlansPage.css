@@ -592,3 +592,29 @@
   font-size: 0.9rem;
   color: #888;
 }
+
+.plans-page--workspace {
+  min-height: auto;
+  padding: 0 0 28px;
+  background: transparent;
+}
+
+.plans-page--workspace .plans-inner {
+  padding: 0;
+}
+
+.plans-page--workspace .plans-hero,
+.plans-page--workspace .plans-container {
+  max-width: none;
+}
+
+.plans-page--workspace .plans-container {
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+}
+
+@media (max-width: 1200px) {
+  .plans-page--workspace .plans-hero {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}

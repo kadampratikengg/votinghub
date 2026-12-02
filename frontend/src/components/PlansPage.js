@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import {
   FiCheckCircle,
   FiShield,
@@ -9,10 +10,19 @@ import {
 } from 'react-icons/fi';
 import { FaWhatsapp } from 'react-icons/fa';
 import Seo from './site/Seo';
+import PageTitle from './site/PageTitle';
 import PublicLayout from './site/PublicLayout';
+import Sidebar from '../pages/user/Sidebar';
+import Footer from './Footer';
 import './PlansPage.css';
 
-const PlansPage = () => {
+const PlansPage = ({ setIsAuthenticated }) => {
+  const location = useLocation();
+  const isLoggedInWorkspace =
+    location.pathname === '/planspage' &&
+    typeof window !== 'undefined' &&
+    localStorage.getItem('isAuthenticated') === 'true' &&
+    !!localStorage.getItem('token');
   const [errorMessage, setErrorMessage] = useState('');
   const [loading] = useState(false);
   const [selectedPlan, setSelectedPlan] = useState(null);
@@ -78,15 +88,12 @@ const PlansPage = () => {
     setSelectedPlan(plan);
   };
 
-  return (
-    <PublicLayout>
-      <Seo
-        title='Pricing & Plans | Affordable Online Voting for Schools, Societies & Organizations'
-        description='Transparent pay-per-event pricing for school elections, housing society AGM voting, and organization ballots. Free trial voting credits included.'
-        keywords='online voting pricing, school election software cost, housing society voting plan, affordable online voting platform, pay per event voting credits'
-        canonicalPath='/pricing'
-      />
-      <div className='plans-page'>
+  const plansContent = (
+    <div
+      className={`plans-page ${
+        isLoggedInWorkspace ? 'plans-page--workspace' : ''
+      }`}
+    >
         <div className='plans-inner'>
           <section className='plans-hero'>
             <div>
@@ -283,6 +290,30 @@ const PlansPage = () => {
           );
         })()}
       </div>
+  );
+
+  if (isLoggedInWorkspace) {
+    return (
+      <div className='work-shell'>
+        <PageTitle title='Subscription Plans | PrivateVoting' />
+        <Sidebar setIsAuthenticated={setIsAuthenticated} />
+        <main className='work-page'>
+          {plansContent}
+          <Footer />
+        </main>
+      </div>
+    );
+  }
+
+  return (
+    <PublicLayout>
+      <Seo
+        title='Pricing & Plans | Affordable Online Voting for Schools, Societies & Organizations'
+        description='Transparent pay-per-event pricing for school elections, housing society AGM voting, and organization ballots. Free trial voting credits included.'
+        keywords='online voting pricing, school election software cost, housing society voting plan, affordable online voting platform, pay per event voting credits'
+        canonicalPath='/pricing'
+      />
+      {plansContent}
     </PublicLayout>
   );
 };

@@ -139,6 +139,9 @@ const STATIC_ROUTE_TITLES = {
 
 const getRoutePageTitle = (pathname, state) => {
   if (!pathname) return null;
+  if (pathname === '/planspage' && hasSession()) {
+    return 'Subscription Plans | PrivateVoting';
+  }
   if (pathname === '/create-event') {
     return state?.editEventId
       ? 'Edit Voting Event | PrivateVoting'

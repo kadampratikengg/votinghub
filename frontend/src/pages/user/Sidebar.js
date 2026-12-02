@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import {
   FaBars,
   FaChartBar,
+  FaCreditCard,
   FaPlusCircle,
   FaRegUserCircle,
   FaSignOutAlt,
@@ -79,6 +80,11 @@ const Sidebar = ({ setIsAuthenticated }) => {
       label: 'Profile',
       path: '/profile',
       icon: <FaRegUserCircle />,
+    },
+    role === 'admin' && {
+      label: 'Subscription',
+      path: '/planspage',
+      icon: <FaCreditCard />,
     },
   ].filter(Boolean);
 
