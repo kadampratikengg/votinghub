@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo, useState, useEffect } from 'react';
 import Sidebar from './Sidebar';
 import './Workspace.css';
+import './Dashboard.css';
 import Footer from '../../components/Footer';
 import { toast, ToastContainer } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
@@ -17,6 +18,23 @@ import {
   FiX,
 } from 'react-icons/fi';
 import { resolveStoredAssetUrl } from '../../utils/imageUrl';
+
+const PERMISSION_META = {
+  '/voting/:eventId': {
+    label: 'Voting Access',
+    badgeClass: 'dash-phase-badge--open',
+  },
+  '/manage': {
+    label: 'Manage Access',
+    badgeClass: 'dash-phase-badge--buffer',
+  },
+};
+
+const formatPermissionBadge = (permission) =>
+  PERMISSION_META[permission] || {
+    label: permission,
+    badgeClass: 'dash-phase-badge--closed',
+  };
 
 const Settings = ({ setIsAuthenticated }) => {
   const [subUserEmail, setSubUserEmail] = useState('');
@@ -616,7 +634,28 @@ const Settings = ({ setIsAuthenticated }) => {
                           </span>
                         )}
                       </td>
-                      <td>{user.permissions.join(', ')}</td>
+                      <td>
+                        {Array.isArray(user.permissions) &&
+                        user.permissions.length > 0 ? (
+                          <div className='dash-pill-row'>
+                            {user.permissions.map((perm) => {
+                              const meta = formatPermissionBadge(perm);
+                              return (
+                                <span
+                                  key={perm}
+                                  className={`dash-phase-badge ${meta.badgeClass}`}
+                                >
+                                  {meta.label}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <span className='dash-phase-badge dash-phase-badge--closed'>
+                            No Access
+                          </span>
+                        )}
+                      </td>
                       <td>
                         <div className='work-icon-actions'>
                           <button

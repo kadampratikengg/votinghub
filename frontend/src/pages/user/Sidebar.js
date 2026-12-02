@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   FaBars,
-  FaCalendarAlt,
   FaChartBar,
   FaPlusCircle,
   FaRegUserCircle,
@@ -61,16 +60,11 @@ const Sidebar = ({ setIsAuthenticated }) => {
   const navItems = [
     { label: 'Dashboard', path: '/dashboard', icon: <FaTachometerAlt /> },
     canManage && {
-      label: 'Manage',
-      path: '/manage',
-      icon: <FaCalendarAlt />,
-    },
-    canManage && {
       label: 'Create Event',
       path: '/create-event',
       icon: <FaPlusCircle />,
     },
-    canManage && { label: 'Voters', path: '/voters', icon: <FaUsers /> },
+    canManage && { label: 'Voting Events', path: '/voters', icon: <FaUsers /> },
     canManage && {
       label: 'Results',
       path: '/results',

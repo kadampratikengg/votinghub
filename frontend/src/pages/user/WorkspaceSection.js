@@ -10,7 +10,7 @@ const WorkspaceSection = ({
   description,
   icon,
   actionLabel,
-  actionPath = '/manage',
+  actionPath = '/voters',
 }) => {
   const navigate = useNavigate();
 

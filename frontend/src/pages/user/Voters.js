@@ -1,14 +1,14 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import Popup from '../../components/Popup';
 import Footer from '../../components/Footer';
-import {
-  FaUsers,
-} from 'react-icons/fa';
+import { FaUsers } from 'react-icons/fa';
 import {
   FiCalendar,
+  FiCheck,
   FiClock,
+  FiCopy,
   FiEdit3,
   FiExternalLink,
   FiRefreshCw,
@@ -16,12 +16,23 @@ import {
   FiTrendingUp,
 } from 'react-icons/fi';
 import './Workspace.css';
+import './Dashboard.css';
+import {
+  EVENT_STATUS_META,
+  buildVotesByEventMap,
+  formatEventDate,
+  getEventCounts,
+  getNormalizedPhase,
+} from '../../utils/eventSummary';
 
-const Voters = ({ setIsAuthenticated, name }) => {
+const Voters = ({ setIsAuthenticated }) => {
   const [activeEvents, setActiveEvents] = useState([]);
+  const [eventHistory, setEventHistory] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [copiedEventId, setCopiedEventId] = useState(null);
   const [popup, setPopup] = useState({
     visible: false,
     title: '',
@@ -35,8 +46,11 @@ const Voters = ({ setIsAuthenticated, name }) => {
   const [deleteModalVisible, setDeleteModalVisible] = useState(false);
   const [deleteTargetId, setDeleteTargetId] = useState(null);
   const [deleteReason, setDeleteReason] = useState('');
+  const [bufferLoadingId, setBufferLoadingId] = useState(null);
   const navigate = useNavigate();
   const apiUrl = process.env.REACT_APP_API_URL;
+  const role = localStorage.getItem('role') || 'admin';
+  const isSuperAdmin = role === 'admin';
 
   useEffect(() => {
     const fetchActiveEvents = async () => {
@@ -44,23 +58,33 @@ const Voters = ({ setIsAuthenticated, name }) => {
       setError(null);
       try {
         const token = localStorage.getItem('token');
-        const response = await fetch(`${apiUrl}/api/events`, {
-          method: 'GET',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-        });
-        if (!response.ok) {
+        const headers = {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        };
+
+        const [eventsRes, historyRes] = await Promise.allSettled([
+          fetch(`${apiUrl}/api/events`, { method: 'GET', headers }),
+          fetch(`${apiUrl}/api/event-history`, { method: 'GET', headers }),
+        ]);
+
+        if (eventsRes.status !== 'fulfilled' || !eventsRes.value.ok) {
           throw new Error('Failed to fetch events');
         }
-        const events = await response.json();
-        const sortedEvents = (Array.isArray(events) ? events : []).sort((a, b) => {
-          const dateA = new Date(`${a.date}T${a.startTime}`);
-          const dateB = new Date(`${b.date}T${b.startTime}`);
-          return dateB - dateA;
-        });
+        const events = await eventsRes.value.json();
+        const sortedEvents = (Array.isArray(events) ? events : []).sort(
+          (a, b) => {
+            const dateA = new Date(`${a.date}T${a.startTime}`);
+            const dateB = new Date(`${b.date}T${b.startTime}`);
+            return dateB - dateA;
+          },
+        );
         setActiveEvents(sortedEvents);
+
+        if (historyRes.status === 'fulfilled' && historyRes.value.ok) {
+          const historyData = await historyRes.value.json();
+          setEventHistory(Array.isArray(historyData) ? historyData : []);
+        }
       } catch (err) {
         setError('Failed to load events. Please try again later.');
         console.error('Error fetching events:', err);
@@ -123,32 +147,172 @@ const Voters = ({ setIsAuthenticated, name }) => {
     }
   };
 
-  const handleEditEvent = (eventId, event) => {
-    navigate('/manage', { state: { editEventId: eventId } });
+  const shouldShowAddBufferButton = (event) => {
+    try {
+      const now = new Date();
+      const effectiveEnd = event?.votingWindow?.effectiveEndDateTime
+        ? new Date(event.votingWindow.effectiveEndDateTime)
+        : event?.stopTime && event?.date
+          ? new Date(`${event.date}T${event.stopTime}`)
+          : null;
+      if (!effectiveEnd || Number.isNaN(effectiveEnd.getTime())) return false;
+
+      const oneHourBefore = new Date(effectiveEnd.getTime() - 60 * 60 * 1000);
+      return now >= oneHourBefore && now < effectiveEnd;
+    } catch {
+      return false;
+    }
+  };
+
+  const getTimeRemaining = (event) => {
+    try {
+      const now = new Date();
+      const effectiveEnd = event?.votingWindow?.effectiveEndDateTime
+        ? new Date(event.votingWindow.effectiveEndDateTime)
+        : event?.stopTime && event?.date
+          ? new Date(`${event.date}T${event.stopTime}`)
+          : null;
+      if (!effectiveEnd || Number.isNaN(effectiveEnd.getTime())) return null;
+
+      const diffMs = effectiveEnd.getTime() - now.getTime();
+      if (diffMs <= 0) return null;
+
+      const hours = Math.floor(diffMs / (1000 * 60 * 60));
+      const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
+      return hours > 0 ? `${hours}h ${minutes}m left` : `${minutes}m left`;
+    } catch {
+      return null;
+    }
+  };
+
+  const handleAddBufferTime = async (targetEventId) => {
+    setBufferLoadingId(targetEventId);
+    try {
+      const token = localStorage.getItem('token');
+      const response = await fetch(
+        `${apiUrl}/api/events/${targetEventId}/buffer-time`,
+        {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ hours: 0, minutes: 15 }),
+        },
+      );
+
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.message || 'Failed to add buffer time');
+      }
+
+      if (data?.event) {
+        setActiveEvents((prev) =>
+          prev.map((event) =>
+            event.id === targetEventId ? { ...event, ...data.event } : event,
+          ),
+        );
+      }
+
+      setPopup({
+        visible: true,
+        title: 'Buffer Added',
+        message: '15 minutes buffer time added successfully.',
+        onConfirm: () => setPopup((p) => ({ ...p, visible: false })),
+        hideCancel: true,
+      });
+    } catch (err) {
+      console.error('Failed to add buffer time:', err);
+      setPopup({
+        visible: true,
+        title: 'Buffer Add Failed',
+        message: err.message || 'Failed to add buffer time.',
+        onConfirm: () => setPopup((p) => ({ ...p, visible: false })),
+        hideCancel: true,
+      });
+    } finally {
+      setBufferLoadingId(null);
+    }
+  };
+
+  const handleConfirmAddBuffer = (eventId) => {
+    if (bufferLoadingId === eventId) return;
+    setPopup({
+      visible: true,
+      title: 'Add Buffer Time',
+      message:
+        'Are you sure you want to add 15 minutes buffer time to this voting event?',
+      onConfirm: async () => {
+        setPopup((p) => ({ ...p, visible: false }));
+        await handleAddBufferTime(eventId);
+      },
+      confirmLabel: 'Add Buffer',
+      cancelLabel: 'Cancel',
+      hideCancel: false,
+    });
+  };
+
+  const handleEditEvent = (event) => {
+    const start = new Date(`${event.date}T${event.startTime}`);
+    if (!Number.isNaN(start.getTime()) && start <= new Date()) {
+      setPopup({
+        visible: true,
+        title: 'Cannot Edit Event',
+        message: 'Event has already started and cannot be edited.',
+        onConfirm: () => setPopup((p) => ({ ...p, visible: false })),
+        hideCancel: true,
+      });
+      return;
+    }
+    navigate('/create-event', { state: { editEventId: event.id } });
   };
 
   const handleViewResults = (eventId) => {
     navigate(`/results/${eventId}`);
   };
 
-  const formatEventDate = (date) => {
-    if (!date) return 'Scheduled date';
-    const value = String(date);
-    const parsed = new Date(value.includes('T') ? value : `${value}T00:00:00`);
-    if (Number.isNaN(parsed.getTime())) return date;
-    return parsed.toLocaleDateString('en-CA');
+  const handleCopyVotingLink = async (event) => {
+    if (!event?.link) return;
+    try {
+      await navigator.clipboard.writeText(event.link);
+      setCopiedEventId(event.id);
+      setTimeout(() => {
+        setCopiedEventId((prev) => (prev === event.id ? null : prev));
+      }, 2000);
+    } catch (err) {
+      console.error('Failed to copy voting link:', err);
+    }
   };
 
+  const votesByEventId = useMemo(
+    () => buildVotesByEventMap(eventHistory),
+    [eventHistory],
+  );
+
   const filteredEvents = useMemo(() => {
-    if (!searchQuery.trim()) return activeEvents;
     const query = searchQuery.toLowerCase().trim();
-    return activeEvents.filter(
-      (event) =>
+    return activeEvents.filter((event) => {
+      const phase = getNormalizedPhase(event);
+      const mappedFilter = phase === 'before-start' ? 'upcoming' : phase;
+      const matchesStatus =
+        statusFilter === 'all' || mappedFilter === statusFilter;
+      if (!matchesStatus) return false;
+
+      if (!query) return true;
+      return (
         (event.name && event.name.toLowerCase().includes(query)) ||
         (event.description && event.description.toLowerCase().includes(query)) ||
-        (event.date && String(event.date).toLowerCase().includes(query)),
-    );
-  }, [activeEvents, searchQuery]);
+        (event.date && String(event.date).toLowerCase().includes(query))
+      );
+    });
+  }, [activeEvents, searchQuery, statusFilter]);
+
+  const getWindowMessage = (phase) => {
+    if (phase === 'before-start') return 'Voting has not started yet.';
+    if (phase === 'closed') return 'Voting time is over.';
+    if (phase === 'buffer') return 'Buffer period active.';
+    return 'Voting active.';
+  };
 
   return (
     <div className='work-shell'>
@@ -157,11 +321,12 @@ const Voters = ({ setIsAuthenticated, name }) => {
         <section className='work-hero work-hero--manage'>
           <div>
             <span className='work-kicker'>
-              <FaUsers /> Voters Management
+              <FaUsers /> Voting Events
             </span>
-            <h1>Voters</h1>
+            <h1>Voting Events</h1>
             <p>
-              Manage voter records and eligibility through the event management workspace.
+              Monitor voting events, voter counts, and live window status from
+              one workspace.
             </p>
           </div>
         </section>
@@ -172,7 +337,34 @@ const Voters = ({ setIsAuthenticated, name }) => {
               <span className='work-kicker'>Configured</span>
               <h2>Voting Events</h2>
             </div>
-            {activeEvents.length > 0 && (
+            <span className='work-status-pill'>
+              {filteredEvents.length} shown
+            </span>
+          </div>
+
+          {activeEvents.length > 0 && (
+            <div className='dash-filter-row'>
+              <div className='dash-filter-pills'>
+                {[
+                  { key: 'all', label: 'All' },
+                  { key: 'open', label: 'Live' },
+                  { key: 'buffer', label: 'Buffer' },
+                  { key: 'upcoming', label: 'Upcoming' },
+                  { key: 'closed', label: 'Completed' },
+                ].map((tab) => (
+                  <button
+                    key={tab.key}
+                    type='button'
+                    className={`dash-filter-pill ${
+                      statusFilter === tab.key ? 'is-active' : ''
+                    }`}
+                    onClick={() => setStatusFilter(tab.key)}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
               <div className='work-search-bar'>
                 <input
                   type='text'
@@ -182,12 +374,12 @@ const Voters = ({ setIsAuthenticated, name }) => {
                   onChange={(e) => setSearchQuery(e.target.value)}
                 />
               </div>
-            )}
-          </div>
+            </div>
+          )}
 
           {loading ? (
             <div className='work-empty'>
-              <FiRefreshCw /> Loading voting events...
+              <FiRefreshCw className='dash-spin' /> Loading voting events...
             </div>
           ) : error ? (
             <div className='work-empty work-empty--error'>{error}</div>
@@ -195,106 +387,192 @@ const Voters = ({ setIsAuthenticated, name }) => {
             <div className='work-empty'>
               <FiExternalLink />
               <strong>
-                {searchQuery
-                  ? 'No voting events match your search.'
+                {searchQuery || statusFilter !== 'all'
+                  ? 'No voting events match your filter.'
                   : 'No voting events yet. Create one to get started.'}
               </strong>
               <span>
-                {searchQuery
-                  ? 'Try searching with a different keyword.'
+                {searchQuery || statusFilter !== 'all'
+                  ? 'Try searching with a different keyword or status.'
                   : 'All voting events will appear here when configured.'}
               </span>
             </div>
           ) : (
-            <div className='work-results-grid'>
-              {filteredEvents.map((event) => (
-                <article
-                  key={event.id}
-                  className='work-event-card'
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    justifyContent: 'space-between',
-                  }}
-                >
-                  <div>
-                    <div className='work-event-card__top'>
-                      <div>
-                        <span className='work-pill'>
-                          <FiCalendar /> {formatEventDate(event.date)}
-                        </span>
-                        <h3>{event.name}</h3>
-                      </div>
-                    </div>
-                    {event.description && <p>{event.description}</p>}
-                    <div className='work-event-meta'>
-                      <span>
-                        <FiClock /> Created: {formatEventDate(event.createdAt || event.date)}
-                      </span>
-                      <span>
-                        {event.startTime || 'Start time'} - {event.stopTime || 'End time'}
-                      </span>
-                    </div>
-                    <div className='work-event-status'>
-                      <strong>
-                        Status:{' '}
-                        {event.votingWindow?.phase === 'before-start'
-                          ? 'Voting has not started yet.'
-                          : event.votingWindow?.phase === 'closed'
-                            ? 'Voting time is over.'
-                            : event.votingWindow?.phase === 'buffer'
-                              ? 'Buffer period active.'
-                              : 'Voting active.'}
-                      </strong>
-                      {event.votingWindow?.effectiveEndDateTime && (
-                        <span>
-                          Effective end:{' '}
-                          {new Date(
-                            event.votingWindow.effectiveEndDateTime,
-                          ).toLocaleString([], {
-                            dateStyle: 'medium',
-                            timeStyle: 'short',
-                          })}
-                        </span>
-                      )}
-                    </div>
-                    {event.link && (
-                      <a
-                        className='work-link'
-                        href={event.link}
-                        target='_blank'
-                        rel='noopener noreferrer'
-                      >
-                        <FiExternalLink /> Open voting link
-                      </a>
-                    )}
-                  </div>
+            <div className='work-table-wrap'>
+              <table className='work-table dash-events-table'>
+                <thead>
+                  <tr>
+                    <th className='dash-table-index'>#</th>
+                    <th>Event</th>
+                    <th>Schedule</th>
+                    <th>Window Status</th>
+                    <th>Voters &amp; Ballots</th>
+                    <th>Turnout</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredEvents.map((event, idx) => {
+                    const phase = getNormalizedPhase(event);
+                    const statusMeta =
+                      EVENT_STATUS_META[phase] ||
+                      EVENT_STATUS_META['before-start'];
+                    const { postCount, candidateCount, voterCount } =
+                      getEventCounts(event);
+                    const votesCast = votesByEventId.get(event.id) || 0;
+                    const turnoutPct =
+                      voterCount > 0
+                        ? Math.min(
+                            100,
+                            Math.round((votesCast / voterCount) * 100),
+                          )
+                        : 0;
+                    const isCopied = copiedEventId === event.id;
 
-                  <div className='work-actions' style={{ marginTop: '16px' }}>
-                    <button
-                      type='button'
-                      className='work-button work-button--danger'
-                      onClick={() => handleDeleteEvent(event.id)}
-                    >
-                      <FiTrash2 /> Delete
-                    </button>
-                    <button
-                      type='button'
-                      className='work-button work-button--accent'
-                      onClick={() => handleEditEvent(event.id, event)}
-                    >
-                      <FiEdit3 /> Edit
-                    </button>
-                    <button
-                      type='button'
-                      className='work-button work-button--primary'
-                      onClick={() => handleViewResults(event.id)}
-                    >
-                      <FiTrendingUp /> Results
-                    </button>
-                  </div>
-                </article>
-              ))}
+                    return (
+                      <tr key={event.id}>
+                        <td className='dash-table-index'>{idx + 1}</td>
+                        <td>
+                          <div className='dash-table-event-name'>
+                            <strong>{event.name}</strong>
+                            {event.description && <p>{event.description}</p>}
+                          </div>
+                        </td>
+                        <td>
+                          <div className='dash-table-schedule'>
+                            <strong>
+                              <FiCalendar /> {formatEventDate(event.date)}
+                            </strong>
+                            <span>
+                              <FiClock /> {event.startTime || 'Start'} -{' '}
+                              {event.stopTime || 'End'}
+                            </span>
+                            {event.votingWindow?.effectiveEndDateTime && (
+                              <span>
+                                Ends:{' '}
+                                {new Date(
+                                  event.votingWindow.effectiveEndDateTime,
+                                ).toLocaleString([], {
+                                  dateStyle: 'short',
+                                  timeStyle: 'short',
+                                })}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td>
+                          <div className='dash-table-ballots'>
+                            <span
+                              className={`dash-phase-badge ${statusMeta.badgeClass}`}
+                              style={{ width: 'fit-content' }}
+                            >
+                              {statusMeta.label}
+                            </span>
+                            <span>{getWindowMessage(phase)}</span>
+                          </div>
+                        </td>
+                        <td>
+                          <div className='dash-table-ballots'>
+                            <strong>{voterCount} Voters</strong>
+                            <span>
+                              {postCount} {postCount === 1 ? 'post' : 'posts'}{' '}
+                              &middot; {candidateCount} candidates
+                            </span>
+                          </div>
+                        </td>
+                        <td>
+                          <div className='dash-table-turnout'>
+                            <div className='dash-table-turnout__top'>
+                              <strong>
+                                {votesCast}
+                                {voterCount > 0 ? ` / ${voterCount}` : ' votes'}
+                              </strong>
+                              {voterCount > 0 && <span>{turnoutPct}%</span>}
+                            </div>
+                            <div className='dash-mini-track'>
+                              <div
+                                className='dash-mini-fill'
+                                style={{
+                                  width: `${
+                                    voterCount > 0
+                                      ? turnoutPct
+                                      : votesCast > 0
+                                        ? 100
+                                        : 0
+                                  }%`,
+                                }}
+                              />
+                            </div>
+                          </div>
+                        </td>
+                        <td>
+                          <div className='dash-table-actions'>
+                            {event.link && (
+                              <>
+                                <a
+                                  className='dash-action-btn dash-action-btn--green'
+                                  href={event.link}
+                                  target='_blank'
+                                  rel='noopener noreferrer'
+                                >
+                                  <FiExternalLink /> Vote Link
+                                </a>
+                                <button
+                                  type='button'
+                                  className={`dash-action-btn ${
+                                    isCopied
+                                      ? 'dash-action-btn--copied'
+                                      : 'dash-action-btn--neutral'
+                                  }`}
+                                  onClick={() => handleCopyVotingLink(event)}
+                                >
+                                  {isCopied ? <FiCheck /> : <FiCopy />}
+                                  {isCopied ? 'Copied' : 'Copy'}
+                                </button>
+                              </>
+                            )}
+                            {isSuperAdmin && shouldShowAddBufferButton(event) && (
+                              <button
+                                type='button'
+                                className='dash-action-btn dash-action-btn--amber'
+                                onClick={() => handleConfirmAddBuffer(event.id)}
+                                disabled={bufferLoadingId === event.id}
+                                title='Add 15 minutes buffer time'
+                              >
+                                <FiClock />
+                                {bufferLoadingId === event.id
+                                  ? 'Adding...'
+                                  : `+15m (${getTimeRemaining(event)})`}
+                              </button>
+                            )}
+                            <button
+                              type='button'
+                              className='dash-action-btn dash-action-btn--amber'
+                              onClick={() => handleEditEvent(event)}
+                            >
+                              <FiEdit3 /> Edit
+                            </button>
+                            <button
+                              type='button'
+                              className='dash-action-btn dash-action-btn--primary'
+                              onClick={() => handleViewResults(event.id)}
+                            >
+                              <FiTrendingUp /> Results
+                            </button>
+                            <button
+                              type='button'
+                              className='dash-action-btn dash-action-btn--danger'
+                              onClick={() => handleDeleteEvent(event.id)}
+                            >
+                              <FiTrash2 /> Delete
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           )}
         </section>

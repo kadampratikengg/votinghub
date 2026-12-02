@@ -15,7 +15,6 @@ const ForgotPasswordPage = lazy(() => import('./components/forgot-password'));
 const ResetPasswordPage = lazy(() => import('./components/reset-password'));
 const PlansPage = lazy(() => import('./components/PlansPage'));
 const Dashboard = lazy(() => import('./pages/user/dashboard'));
-const Manage = lazy(() => import('./pages/user/manage'));
 const Bids = lazy(() => import('./pages/bids'));
 const Settings = lazy(() => import('./pages/user/settings'));
 const Profile = lazy(() => import('./pages/user/profile'));
@@ -288,14 +287,7 @@ const AppRoutes = ({ setIsAuthenticated, handleLogin }) => {
         />
         <Route
           path='/manage'
-          element={
-            <ProtectedRoute
-              allowedRoles={['admin', 'subuser']}
-              requiredPermissions={['/manage']}
-            >
-              <Manage setIsAuthenticated={setIsAuthenticated} />
-            </ProtectedRoute>
-          }
+          element={<Navigate to='/voters' replace />}
         />
         <Route path='/create-event' element={<ProtectedRoute allowedRoles={['admin', 'subuser']} requiredPermissions={['/manage']}><CreateEvent setIsAuthenticated={setIsAuthenticated} /></ProtectedRoute>} />
         <Route path='/voters' element={<ProtectedRoute allowedRoles={['admin', 'subuser']} requiredPermissions={['/manage']}><Voters setIsAuthenticated={setIsAuthenticated} /></ProtectedRoute>} />

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import { v4 as uuidv4 } from 'uuid';
 import Sidebar from './Sidebar';
@@ -35,7 +35,11 @@ const CreateEvent = ({ setIsAuthenticated, name }) => {
   const [availableCredits, setAvailableCredits] = useState(0);
   const [subscriptionMessage, setSubscriptionMessage] = useState('');
   const [showEventForm, setShowEventForm] = useState(true);
+  const [editingEventId, setEditingEventId] = useState(null);
+  const [editingOriginalBallotCount, setEditingOriginalBallotCount] =
+    useState(0);
   const navigate = useNavigate();
+  const location = useLocation();
 
   const apiUrl = process.env.REACT_APP_API_URL;
   const s3BucketUrl = process.env.REACT_APP_S3_BUCKET_URL;
@@ -141,6 +145,16 @@ const CreateEvent = ({ setIsAuthenticated, name }) => {
     };
   };
 
+  const loadBallotIntoForm = useCallback((ballot) => {
+    const normalized = normalizeBallotForForm(ballot);
+    setActiveBallotId(normalized.ballotId);
+    setEventName(normalized.name);
+    setEventDescription(normalized.description);
+    setCheckedRows(normalized.checkedRows);
+    setSelectedData(normalized.selectedData);
+    setCandidateImages(normalized.candidateImages);
+  }, []);
+
   const persistBallot = (ballotId, nextState) => {
     setBallots((prev) =>
       prev.map((ballot) =>
@@ -222,6 +236,150 @@ const CreateEvent = ({ setIsAuthenticated, name }) => {
     setEventDate(getTodayDate());
   }, [fetchUserSubscription]);
 
+  useEffect(() => {
+    const editEventId = location.state?.editEventId;
+    if (!editEventId) return;
+
+    const loadEventForEdit = async () => {
+      try {
+        const token = localStorage.getItem('token');
+        const response = await fetch(`${apiUrl}/api/events/${editEventId}`, {
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+        });
+        if (!response.ok) throw new Error('Failed to load event for editing');
+        const eventToEdit = await response.json();
+
+        const start = new Date(`${eventToEdit.date}T${eventToEdit.startTime}`);
+        if (!Number.isNaN(start.getTime()) && start <= new Date()) {
+          setPopup({
+            visible: true,
+            title: 'Cannot Edit Event',
+            message: 'Event has already started and cannot be edited.',
+            onConfirm: () => {
+              setPopup((p) => ({ ...p, visible: false }));
+              navigate('/voters');
+            },
+            hideCancel: true,
+          });
+          return;
+        }
+
+        setEventDate(eventToEdit.date || getTodayDate());
+        setStartTime(eventToEdit.startTime || '');
+        setStopTime(eventToEdit.stopTime || '');
+
+        const mapImages = (imgs = []) =>
+          imgs.reduce((acc, image) => {
+            const imageIndex =
+              image.fileRowIndex ?? image.candidateIndex ?? image.selectedIndex;
+            if (imageIndex !== undefined && imageIndex !== null) {
+              acc[imageIndex] = image;
+            }
+            return acc;
+          }, {});
+
+        const loadedBallots =
+          Array.isArray(eventToEdit.ballots) && eventToEdit.ballots.length > 0
+            ? eventToEdit.ballots.map((ballot, index) =>
+                normalizeBallotForForm({
+                  ballotId:
+                    ballot.ballotId || ballot.id || `ballot-${index + 1}`,
+                  name: ballot.name,
+                  description: ballot.description,
+                  selectedData: ballot.selectedData || [],
+                  candidateImages: mapImages(ballot.candidateImages || []),
+                  checkedRows: (ballot.selectedData || [])
+                    .map(
+                      (candidate, selectedIndex) =>
+                        candidate?.candidateRowIndex ?? selectedIndex,
+                    )
+                    .filter((rowIndex) => rowIndex !== null),
+                }),
+              )
+            : [
+                normalizeBallotForForm({
+                  ballotId: 'main',
+                  name: eventToEdit.name,
+                  description: eventToEdit.description,
+                  selectedData: eventToEdit.selectedData || [],
+                  candidateImages: mapImages(eventToEdit.candidateImages || []),
+                  checkedRows: (eventToEdit.selectedData || []).map(
+                    (_, index) => index,
+                  ),
+                }),
+              ];
+
+        setBallots(loadedBallots);
+        loadBallotIntoForm(loadedBallots[0]);
+        setFileData(eventToEdit.fileData || []);
+        setFileName(
+          Array.isArray(eventToEdit.fileData) && eventToEdit.fileData.length > 0
+            ? `${eventToEdit.fileData.length} voter records loaded`
+            : '',
+        );
+
+        const matchedRows = eventToEdit.fileData
+          ? eventToEdit.fileData
+              .map((data, index) =>
+                (eventToEdit.selectedData || []).some((selected) =>
+                  Object.keys(data).every((key) => selected[key] === data[key]),
+                )
+                  ? index
+                  : null,
+              )
+              .filter((index) => index !== null)
+          : [];
+        if (matchedRows.length > 0) {
+          setCheckedRows(matchedRows);
+        }
+
+        const images = {};
+        const candidateSource =
+          loadedBallots[0]?.selectedData?.length > 0
+            ? loadedBallots[0].selectedData
+            : eventToEdit.selectedData || [];
+        candidateSource.forEach((candidate, index) => {
+          const candidateImage = candidate?.candidateImage;
+          const fileRowIndex =
+            candidate?.candidateRowIndex ??
+            candidate?.candidateSelectionIndex ??
+            index;
+          if (candidateImage?.key || candidateImage?.url) {
+            images[fileRowIndex] = {
+              key: candidateImage.key || '',
+              url: candidateImage.url || '',
+            };
+          }
+        });
+        if (Object.keys(images).length > 0) {
+          setCandidateImages(images);
+        }
+
+        setEditingEventId(editEventId);
+        setEditingOriginalBallotCount(
+          Array.isArray(eventToEdit.ballots) && eventToEdit.ballots.length > 0
+            ? eventToEdit.ballots.length
+            : 1,
+        );
+        setShowEventForm(true);
+      } catch (err) {
+        console.error('Error loading event for edit:', err);
+        setPopup({
+          visible: true,
+          title: 'Error',
+          message: err.message || 'Failed to load event for editing.',
+          onConfirm: () => setPopup((p) => ({ ...p, visible: false })),
+          hideCancel: true,
+        });
+      }
+    };
+
+    loadEventForEdit();
+  }, [apiUrl, loadBallotIntoForm, location.state, navigate]);
+
   const handleFileUpload = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -263,7 +421,12 @@ const CreateEvent = ({ setIsAuthenticated, name }) => {
   };
 
   const handleSelectBallot = (ballotId) => {
-    setActiveBallotId(ballotId);
+    const selected = ballots.find((b) => b.ballotId === ballotId);
+    if (selected) {
+      loadBallotIntoForm(selected);
+    } else {
+      setActiveBallotId(ballotId);
+    }
   };
 
   const handleImageUpload = async (index, file) => {
@@ -398,7 +561,12 @@ const CreateEvent = ({ setIsAuthenticated, name }) => {
       return;
     }
 
-    const creditsNeeded = ballotPayloads.length;
+    const originalBallotCount = editingEventId
+      ? Math.max(1, editingOriginalBallotCount || 1)
+      : 0;
+    const creditsNeeded = editingEventId
+      ? Math.max(0, ballotPayloads.length - originalBallotCount)
+      : ballotPayloads.length;
 
     if (availableCredits < creditsNeeded) {
       alert(
@@ -426,7 +594,8 @@ const CreateEvent = ({ setIsAuthenticated, name }) => {
     }
 
     const expiryTime = new Date(`${eventDate}T${stopTime}`).getTime();
-    const eventId = uuidv4();
+    const isEditing = !!editingEventId;
+    const eventId = editingEventId || uuidv4();
     const serializedCandidateImages = primaryBallot.candidateImages;
     const selectedCandidates = primaryBallot.selectedData;
 
@@ -446,25 +615,38 @@ const CreateEvent = ({ setIsAuthenticated, name }) => {
 
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch(`${apiUrl}/api/events`, {
-        method: 'POST',
+      const url = isEditing
+        ? `${apiUrl}/api/events/${editingEventId}`
+        : `${apiUrl}/api/events`;
+      const method = isEditing ? 'PUT' : 'POST';
+
+      const response = await fetch(url, {
+        method,
         headers: { Authorization: `Bearer ${token}` },
         body: formData,
       });
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.message || 'Failed to create event');
+        throw new Error(
+          errorData.message ||
+            `Failed to ${isEditing ? 'update' : 'create'} event`,
+        );
       }
 
-      await response.json();
-      setGeneratedLink(`${window.location.origin}/voting/${eventId}`);
+      const result = await response.json();
+      setGeneratedLink(
+        result?.link || `${window.location.origin}/voting/${eventId}`,
+      );
       setEventCreated(true);
       setShowEventForm(false);
+      fetchUserSubscription();
 
       // Reset form after success
       setTimeout(() => {
         setEventCreated(false);
+        setEditingEventId(null);
+        setEditingOriginalBallotCount(0);
         setFileName('');
         setFileData([]);
         setCheckedRows([]);
@@ -480,13 +662,21 @@ const CreateEvent = ({ setIsAuthenticated, name }) => {
         setCandidateSearch('');
         setCandidateSelectionError('');
         setShowEventForm(true);
-      }, 3000);
+        if (isEditing) {
+          navigate('/voters', { replace: true });
+        }
+      }, 2500);
     } catch (err) {
-      console.error('Failed to create event:', err);
+      console.error(
+        `Failed to ${isEditing ? 'update' : 'create'} event:`,
+        err,
+      );
       setPopup({
         visible: true,
         title: 'Error',
-        message: err.message || 'Failed to create event. Please try again.',
+        message:
+          err.message ||
+          `Failed to ${isEditing ? 'update' : 'create'} event. Please try again.`,
         onConfirm: () => setPopup((p) => ({ ...p, visible: false })),
         hideCancel: true,
       });
@@ -499,13 +689,25 @@ const CreateEvent = ({ setIsAuthenticated, name }) => {
       <main className='work-page'>
         
 <div className='work-panel work-create-panel'>
-            <div className='work-panel__header'>
-              <span className='work-kicker'>Builder</span>
-              <h2>Create Voting</h2>
-              <p>
-                Start a new voting configuration, then upload Excel data and
-                select candidates.
-              </p>
+            <div className='work-panel__header work-panel__header--row'>
+              <div>
+                <span className='work-kicker'>Builder</span>
+                <h2>{editingEventId ? 'Edit Voting' : 'Create Voting'}</h2>
+                <p>
+                  {editingEventId
+                    ? 'Update schedule, voting posts, or candidate selections before voting starts.'
+                    : 'Start a new voting configuration, then upload Excel data and select candidates.'}
+                </p>
+              </div>
+              {editingEventId && (
+                <button
+                  type='button'
+                  className='work-button work-button--light'
+                  onClick={() => navigate('/voters')}
+                >
+                  Cancel Edit
+                </button>
+              )}
               {subscriptionMessage && (
                 <div className='work-empty work-empty--info' style={{ marginTop: 8 }}>
                   {subscriptionMessage}
@@ -839,7 +1041,7 @@ const CreateEvent = ({ setIsAuthenticated, name }) => {
                     className='work-button work-button--primary work-button--full'
                     disabled={!checkedRows || checkedRows.length === 0}
                   >
-                    Create Voting Event
+                    {editingEventId ? 'Update Voting Event' : 'Create Voting Event'}
                   </button>
                 </div>
               </form>
@@ -848,7 +1050,9 @@ const CreateEvent = ({ setIsAuthenticated, name }) => {
             {eventCreated && (
               <div className='work-success-box'>
                 <h3>
-                  Voting Created Successfully
+                  {editingEventId
+                    ? 'Voting Updated Successfully'
+                    : 'Voting Created Successfully'}
                 </h3>
                 <a
                   className='work-link'
